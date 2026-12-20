@@ -1,0 +1,13 @@
+schema_version: 1
+name: 林晓（合成示例）
+school: 南京大学
+degree: 本科
+graduation_year: 2027
+location_preferences:
+  - 南京
+  - 深圳
+  - 上海
+email: linxiao.demo@example.invalid
+phone: "+86 000-0000-0000"
+constraints:
+  - 仅用于 dsh-career 合成示例，不包含真实个人信息

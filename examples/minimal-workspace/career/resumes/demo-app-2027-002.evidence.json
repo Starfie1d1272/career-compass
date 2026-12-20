@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "resume_sha256": "bedf39b2c3c84ba5b302dfda2deeac062c04d10ccd7d2a455b2a4142a8601aa4",
+  "generated_at": "2026-12-20T19:19:48.967Z",
+  "claims": [
+    {
+      "text": "整理观测数据并标注异常样本，将缺失时间戳与重复采样记录归类导出 CSV 供师兄建模使用",
+      "pointer": "/sections/1/items/1/summary/0",
+      "sources": [
+        {
+          "id": "lab-data-cleaning",
+          "quote": "本人整理观测数据并标注异常样本，将缺失时间戳与重复采样记录归类导出 CSV 供师兄建模使用"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "text": "编写 Python 校验脚本自动检查字段范围与编码一致性，并保留每次运行的问题清单",
+      "pointer": "/sections/1/items/1/summary/1",
+      "sources": [
+        {
+          "id": "lab-data-cleaning",
+          "quote": "编写 Python 校验脚本自动检查字段范围与编码一致性，并保留每次运行的问题清单"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "text": "根据社团干事反馈迭代导出模板，增加按学院去重与缺勤提醒字段",
+      "pointer": "/sections/1/items/2/summary/0",
+      "sources": [
+        {
+          "id": "club-helper-tool",
+          "quote": "根据社团干事反馈迭代导出模板，增加按学院去重与缺勤提醒字段"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "text": "参与排查表单编码异常导致的乱码问题，并将修复说明直接同步给活动负责人",
+      "pointer": "/sections/1/items/2/summary/1",
+      "sources": [
+        {
+          "id": "club-helper-tool",
+          "quote": "参与排查表单编码异常导致的乱码问题，并将修复说明直接同步给活动负责人"
+        }
+      ],
+      "verified": true
+    }
+  ],
+  "excluded": [
+    {
+      "text": "将模型误差降低 80%",
+      "reason": "没有实测基线或对照数据，且模型训练由研究生师兄负责"
+    }
+  ],
+  "needs_review": []
+}

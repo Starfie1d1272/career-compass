@@ -1,0 +1,11 @@
+THIRD-PARTY NOTICES
+
+1. Resume Schema, Compiler, Templates, Layout, and Renderer (`src/resume/*`)
+   Adapted from `career-bank` (`resume-builder-app/src/{schema,models,compiler,templates,app/layout,app/renderer}`),
+   commit `8756e38`.
+   License: MIT License — Copyright (c) 2026 zhiweio.
+   See `src/resume/LICENSE.career-bank` for the full license text.
+
+2. Domain Skill Reference Inspiration (`skills/career/*`)
+   Written independently for DSH Career v1 based on the `CAREER-001` contract.
+   Domain workflow concepts informed by `get-job.skill`, `xiaozhao-skill`, and `CareerSail`.
