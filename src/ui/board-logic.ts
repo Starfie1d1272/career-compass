@@ -1,4 +1,4 @@
-import { TERMINAL_STAGES, type JobRecord, type JobStage } from '../shared/job-types.ts'
+import { TERMINAL_STAGES, type JobAvailability, type JobRecord, type JobStage } from '../core/job-types.ts'
 
 export type JobReminderBadge = 'due_follow_up' | 'closing_soon' | 'overdue_review' | null
 
@@ -29,6 +29,12 @@ export const STAGE_LABELS: Record<JobStage, string> = {
   withdrawn: '已撤回',
 }
 
+export const AVAILABILITY_LABELS: Record<JobAvailability, string> = {
+  open: '开放中',
+  closed: '已关闭',
+  unknown: '待核实',
+}
+
 function parseIsoDay(value: string): number | null {
   const m = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
   if (!m) return null
@@ -42,6 +48,10 @@ export function getLocalTodayIso(now: Date = new Date()): string {
   return `${y}-${m}-${d}`
 }
 
+/**
+ * Compute row primary action from BOTH `availability` and `stage`.
+ * Closed exploring/preparing jobs never promote "定制简历" or "标记已投".
+ */
 export function derivePrimaryAction(job: JobRecord): DecoratedJobRow['primaryAction'] {
   if (TERMINAL_STAGES.has(job.stage)) {
     return { kind: 'view_progress', label: '查看复盘' }
@@ -49,20 +59,15 @@ export function derivePrimaryAction(job: JobRecord): DecoratedJobRow['primaryAct
   if (job.stage === 'applied' || job.stage === 'interview') {
     return { kind: 'mock_interview', label: '模拟面试' }
   }
+  if (job.availability === 'closed') {
+    return { kind: 'view_progress', label: '查看详情' }
+  }
   if (job.stage === 'preparing') {
     return { kind: 'mark_applied', label: '标记已投' }
   }
   return { kind: 'tailor_resume', label: '定制简历' }
 }
 
-/**
- * Contract §3.2:
- * - Due follow-ups (`follow_up_on <= today`) and open unapplied deadlines within 7 days
- *   (`today <= deadline <= today + 7d`) float to the top.
- * - Overdue unapplied open jobs (`deadline < today`) are flagged `待复核`.
- * - Terminal stages (`offer`/`rejected`/`withdrawn`) receive NO reminders.
- * - Each `job_key` appears at most once.
- */
 export function decorateAndSortJobs(
   jobs: readonly JobRecord[],
   todayIso: string = getLocalTodayIso(),
@@ -121,4 +126,35 @@ export function decorateAndSortJobs(
     if (ad !== bd) return ad.localeCompare(bd)
     return a.job.company.localeCompare(b.job.company) || a.job.role.localeCompare(b.job.role)
   })
+}
+
+export interface DossierSummary {
+  readonly department: string
+  readonly channel: string
+  readonly channelSource: string
+  readonly jdExcerpt: string
+}
+
+export function parseDossierSummary(markdown: string): DossierSummary {
+  const field = (label: string) => {
+    const m = markdown.match(new RegExp(`^- ${label}:\\s*(.+)$`, 'm'))
+    return m ? m[1].trim() : ''
+  }
+
+  let jdExcerpt = ''
+  const jdMatch = markdown.match(/## JD 原文\r?\n([\s\S]*?)(?:\r?\n## |\s*$)/)
+  if (jdMatch) {
+    const cleaned = jdMatch[1]
+      .replace(/^>.*$/gm, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    jdExcerpt = cleaned.length > 180 ? `${cleaned.slice(0, 180)}…` : cleaned
+  }
+
+  return {
+    department: field('部门/团队'),
+    channel: field('投递渠道'),
+    channelSource: field('渠道出处'),
+    jdExcerpt: jdExcerpt || '暂无原文摘要。',
+  }
 }

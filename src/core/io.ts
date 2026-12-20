@@ -1,13 +1,12 @@
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
-import { dirname, join, resolve } from 'node:path'
-import type { AgentLike, ToolRunContext } from '../types/dsh.ts'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 const workspaceLocks = new Map<string, Promise<unknown>>()
 
 /**
  * Serialize all mutations targeting the same workspace root so concurrent tool
- * calls or UI command invocations never lose fields or race on index updates.
+ * calls, MCP calls, or UI command invocations never lose fields or race on index updates.
  */
 export async function withWorkspaceLock<T>(
   workspaceRoot: string,
@@ -33,6 +32,43 @@ export async function exists(path: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/**
+ * Resolve a target path strictly inside `workspaceRoot`.
+ * Throws if the resolved path escapes the workspace boundary.
+ */
+export function resolveWithinWorkspace(workspaceRoot: string, targetPath: string): string {
+  const root = resolve(workspaceRoot)
+  const resolved = resolve(root, targetPath)
+  const rel = relative(root, resolved)
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    throw new Error(`路径越界：${targetPath} 不在当前工作区 (${root}) 内。`)
+  }
+  return resolved
+}
+
+/**
+ * Recursively remove explicit `undefined` object keys so results pass strict
+ * lossless-JSON validation in host runtimes (e.g. DSH tool output checks) and MCP.
+ */
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T
+  }
+  if (value !== null && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value)
+    if (proto === Object.prototype || proto === null) {
+      const out: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (v !== undefined) {
+          out[k] = stripUndefinedDeep(v)
+        }
+      }
+      return out as T
+    }
+  }
+  return value
 }
 
 export async function atomicWriteFile(targetPath: string, content: string | Uint8Array): Promise<void> {
@@ -80,18 +116,6 @@ export async function ensureCareerWorkspace(workspaceRoot: string) {
     mkdir(p.applicationsDir, { recursive: true }),
   ])
   return p
-}
-
-export function resolveWorkspaceRoot(
-  ctx?: ToolRunContext | { readonly agent?: AgentLike },
-  explicitRoot?: string,
-): string {
-  if (explicitRoot && explicitRoot.trim()) {
-    return resolve(explicitRoot.trim())
-  }
-  const fromHost = ctx && 'host' in ctx ? ctx.host?.cwd : undefined
-  const fromAgent = ctx?.agent?.cwd ?? ctx?.agent?.session?.meta?.cwd ?? ctx?.agent?.session?.cwd
-  return resolve(fromHost || fromAgent || process.cwd())
 }
 
 export function localTodayIso(date: Date = new Date()): string {

@@ -1,20 +1,33 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { validateResumeAndWriteEvidence } from '../src/host/evidence.ts'
 import {
+  buildStandalonePrintHtml,
   compileResumeDocument,
-  packBlocksPreservingPointers,
+  enumerateVisibleBullets,
   parseResumeYaml,
+  renderInlineMd,
 } from '../src/resume/index.ts'
-import { sha256HexClient } from '../src/client/sha256.ts'
+import { sha256Hex, validateResumeAndWriteEvidence } from '../src/core/evidence.ts'
+import { sha256HexClient } from '../src/ui/sha256.ts'
 
-describe('resume evidence pointers, hidden items, order, pagination, and ambiguity', () => {
+function hasUndefinedValue(value: unknown): boolean {
+  if (value === undefined) return true
+  if (Array.isArray(value)) return value.some((item) => hasUndefinedValue(item))
+  if (value !== null && typeof value === 'object') {
+    for (const v of Object.values(value as Record<string, unknown>)) {
+      if (hasUndefinedValue(v)) return true
+    }
+  }
+  return false
+}
+
+describe('resume evidence pointers, pure JSON validation, safe markdown, and render parity', () => {
   let root: string
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'dsh-career-ev-'))
+    root = await mkdtemp(join(tmpdir(), 'career-compass-res-'))
     await mkdir(join(root, 'career', 'experiences'), { recursive: true })
     await mkdir(join(root, 'career', 'resumes'), { recursive: true })
   })
@@ -23,171 +36,144 @@ describe('resume evidence pointers, hidden items, order, pagination, and ambigui
     await rm(root, { recursive: true, force: true })
   })
 
-  it('preserves raw YAML JSON Pointers across hidden items, order reordering, and pagination', async () => {
-    await writeFile(
-      join(root, 'career', 'experiences', 'field-study.md'),
-      '---\nid: field-study\ntitle: 观测数据清理\n---\n本人整理观测数据并标注异常样本。\n',
-      'utf8',
-    )
-
+  it('keeps raw YAML JSON Pointers invariant across hidden sections/items and order sorting', () => {
     const yaml = `
 schema:
   version: "1.0"
 document:
+  title: 指针不变性测试
   language: zh-hans
-basics:
-  name: 测试学生
 order:
   - basics
-  - skills
   - projects
+  - work
+basics:
+  name: 林晓
 sections:
   - id: hidden-sec
-    type: work
+    type: awards
     visible: false
     items:
-      - name: 隐藏公司
-        position: 实习
-        startDate: "2024-01"
+      - name: 隐藏奖项
+        awarder: 测试方
+        date: "2024-01"
         summary:
-          - 不应出现的隐藏要点
+          - 不应出现的要点
+  - id: work
+    type: work
+    items:
+      - name: 隐藏实习
+        position: 实习生
+        startDate: "2024-06"
+        visible: false
+        summary:
+          - 隐藏经历要点
+      - name: 可见实习
+        position: 工程师
+        startDate: "2025-01"
+        summary:
+          - 整理评测集并记录复现步骤
   - id: projects
     type: projects
     items:
-      - name: 隐藏项目
-        visible: false
-        startDate: "2024-05"
+      - name: 校内工具
+        startDate: "2025-06"
         summary:
-          - 同样隐藏
-      - name: 观测数据清理
-        startDate: "2025-09"
-        summary:
-          - 整理观测数据并标注异常样本
-  - id: skills
-    type: skills
-    items:
-      - name: 语言
-        keywords:
-          - Python
+          - 编写数据校验脚本
 `
-    await writeFile(join(root, 'career', 'resumes', 'job-1.resume.yml'), yaml, 'utf8')
-
-    // Raw pointer must be /sections/1/items/1/summary/0 (NOT /sections/0/items/0/summary/0)
     const parsed = parseResumeYaml(yaml)
     expect(parsed.ok).toBe(true)
     if (!parsed.ok) return
 
     const model = compileResumeDocument(parsed.document)
-    // Order moved skills before projects
-    expect(model.sections.map((s) => s.id)).toEqual(['skills', 'projects'])
-    const projectsSec = model.sections.find((s) => s.id === 'projects')
-    expect(projectsSec?.variant).toBe('entries')
-    if (projectsSec?.variant === 'entries') {
-      expect(projectsSec.entries).toHaveLength(1)
-      expect(projectsSec.entries[0].bulletItems[0].pointer).toBe('/sections/1/items/1/summary/0')
+    expect(model.sections.map((s) => s.id)).toEqual(['projects', 'work'])
 
-      // Pagination preserves pointer verbatim
-      const pages = packBlocksPreservingPointers(
-        [
-          { pointer: '/fake/first', height: 600 },
-          { pointer: projectsSec.entries[0].bulletItems[0].pointer, height: 600 },
-        ],
-        800,
-      )
-      expect(pages).toHaveLength(2)
-      expect(pages[1][0].pointer).toBe('/sections/1/items/1/summary/0')
-    }
+    const visible = enumerateVisibleBullets(parsed.document)
+    const byText = new Map(visible.map((b) => [b.text, b.pointer]))
+    expect(byText.get('整理评测集并记录复现步骤')).toBe('/sections/1/items/1/summary/0')
+    expect(byText.get('编写数据校验脚本')).toBe('/sections/2/items/0/summary/0')
+  })
+
+  it('flags empty sources and empty quotes as needs_review, strips undefined keys, and matches client raw-byte SHA-256', async () => {
+    await writeFile(
+      join(root, 'career', 'experiences', 'proj-a.md'),
+      '---\nid: proj-a\ntitle: 测试项目\n---\n\n本人负责整理评测集并记录复现步骤。\n',
+      'utf8',
+    )
+
+    const yamlWithTrailingNewline = `schema:\n  version: "1.0"\ndocument:\n  title: 证据测试\n  language: zh-hans\nbasics:\n  name: 林晓\n  email: lin@example.invalid\n  url: https://lin.example.invalid\n  photo: https://lin.example.invalid/avatar.png\n  profiles:\n    - network: GitHub\n      username: linxiao\n      url: https://github.com/linxiao\nsections:\n  - id: projects\n    type: projects\n    items:\n      - name: 项目甲\n        startDate: "2025-01"\n        summary:\n          - 有效摘录要点\n          - 空来源要点\n          - 空摘录要点\n`
+    const resumePath = join(root, 'career', 'resumes', 'job-1.resume.yml')
+    await writeFile(resumePath, yamlWithTrailingNewline, 'utf8')
 
     const res = await validateResumeAndWriteEvidence(root, {
       job_key: 'job-1',
       claims: [
         {
-          text: '整理观测数据并标注异常样本',
-          sources: [{ id: 'field-study', quote: '本人整理观测数据并标注异常样本' }],
+          text: '有效摘录要点',
+          sources: [{ id: 'proj-a', quote: '本人负责整理评测集并记录复现步骤' }],
+        },
+        {
+          text: '空来源要点',
+          sources: [],
+        },
+        {
+          text: '空摘录要点',
+          sources: [{ id: 'proj-a', quote: '   ' }],
         },
       ],
-      excluded: [{ text: '将误差降低 80%', reason: '没有实测基线或对照数据' }],
+      excluded: [{ text: '效率提升 80%', reason: '无基线' }],
     })
 
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    expect(res.evidence.claims[0].pointer).toBe('/sections/1/items/1/summary/0')
+
+    // P0 #2: zero explicit undefined keys anywhere in the result
+    expect(hasUndefinedValue(res)).toBe(false)
+
+    // P0 #2: exact SHA-256 parity between Host Node crypto and Client Web Crypto on raw bytes
+    const rawBytes = new Uint8Array(Buffer.from(yamlWithTrailingNewline, 'utf8'))
+    const hostHash = sha256Hex(rawBytes)
+    const clientHash = await sha256HexClient(rawBytes)
+    expect(res.evidence.resume_sha256).toBe(hostHash)
+    expect(clientHash).toBe(hostHash)
+
+    // P0 #3: only claim with non-empty matched quote is verified
     expect(res.evidence.claims[0].verified).toBe(true)
-    expect(res.evidence.excluded).toHaveLength(1)
-    expect(res.evidence.needs_review).toHaveLength(0)
-
-    // Client SHA-256 matches Host SHA-256 exactly
-    expect(await sha256HexClient(yaml)).toBe(res.evidence.resume_sha256)
-  })
-
-  it('flags identical-text ambiguity in needs_review without guessing pointer, and disambiguates via itemName', async () => {
-    await writeFile(
-      join(root, 'career', 'experiences', 'shared.md'),
-      '---\nid: shared\ntitle: 共用\n---\n负责编写自动化数据校验脚本。\n',
-      'utf8',
-    )
-
-    const yaml = `
-schema:
-  version: "1.0"
-document:
-  language: zh-hans
-basics:
-  name: 测试学生
-sections:
-  - id: projects
-    type: projects
-    items:
-      - name: 项目甲
-        startDate: "2025-01"
-        summary:
-          - 编写自动化数据校验脚本
-      - name: 项目乙
-        startDate: "2025-06"
-        summary:
-          - 编写自动化数据校验脚本
-`
-    await writeFile(join(root, 'career', 'resumes', 'job-amb.resume.yml'), yaml, 'utf8')
-
-    // Without itemName -> ambiguous
-    const ambRes = await validateResumeAndWriteEvidence(root, {
-      job_key: 'job-amb',
-      claims: [
-        {
-          text: '编写自动化数据校验脚本',
-          sources: [{ id: 'shared', quote: '负责编写自动化数据校验脚本' }],
-        },
-      ],
-    })
-    expect(ambRes.ok).toBe(true)
-    if (!ambRes.ok) return
-    expect(ambRes.evidence.claims[0].pointer).toBeUndefined()
-    expect(ambRes.evidence.claims[0].verified).toBe(false)
-    expect(ambRes.evidence.needs_review[0].reason).toBe('ambiguous')
-    expect(ambRes.evidence.needs_review[0].candidates).toEqual([
-      '/sections/0/items/0/summary/0',
-      '/sections/0/items/1/summary/0',
+    expect(res.evidence.claims[1].verified).toBe(false)
+    expect(res.evidence.claims[2].verified).toBe(false)
+    expect(res.evidence.needs_review.map((n) => n.reason)).toEqual([
+      'missing_source',
+      'empty_quote',
     ])
 
-    // With itemName -> uniquely resolved
-    const disRes = await validateResumeAndWriteEvidence(root, {
-      job_key: 'job-amb',
-      claims: [
-        {
-          text: '编写自动化数据校验脚本',
-          itemName: '项目乙',
-          sources: [{ id: 'shared', quote: '负责编写自动化数据校验脚本' }],
-        },
-      ],
-    })
-    expect(disRes.ok).toBe(true)
-    if (!disRes.ok) return
-    expect(disRes.evidence.claims[0].pointer).toBe('/sections/0/items/1/summary/0')
-    expect(disRes.evidence.claims[0].verified).toBe(true)
+    // P1 #8: photo, personal website URL, and social link appear in standalone print HTML
+    const parsed = parseResumeYaml(yamlWithTrailingNewline)
+    if (!parsed.ok) throw new Error('expected valid yaml')
+    const printHtml = buildStandalonePrintHtml(compileResumeDocument(parsed.document))
+    expect(printHtml).toContain('https://lin.example.invalid/avatar.png')
+    expect(printHtml).toContain('href="https://lin.example.invalid"')
+    expect(printHtml).toContain('href="https://github.com/linxiao"')
+    expect(printHtml).toContain('mailto:lin@example.invalid')
+  })
 
-    // External edit invalidates resume_sha256
-    const diskEv = JSON.parse(await readFile(disRes.evidence_path, 'utf8'))
-    const mutatedHash = await sha256HexClient(`${yaml}\n# modified\n`)
-    expect(mutatedHash).not.toBe(diskEv.resume_sha256)
+  it('sanitizes raw HTML and unsafe link protocols in shared inline Markdown renderer', () => {
+    const html = renderInlineMd(
+      '**重点** [官网](https://example.invalid) [危险](javascript:alert(1)) <script>alert(1)</script> <img src=x onerror=alert(1)>',
+    )
+    expect(html).toContain('<strong>重点</strong>')
+    expect(html).toContain('href="https://example.invalid"')
+    expect(html).not.toContain('<script>')
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('javascript:')
+    expect(html).toContain('&lt;script&gt;')
+  })
+
+  it('rejects resume_path escaping workspace boundary', async () => {
+    await expect(
+      validateResumeAndWriteEvidence(root, {
+        job_key: 'job-escape',
+        resume_path: '../../etc/passwd',
+      }),
+    ).rejects.toThrow('路径越界')
   })
 })

@@ -12,64 +12,31 @@ import {
   ensureCareerWorkspace,
   exists,
   localTodayIso,
+  resolveWithinWorkspace,
   sanitizeSlug,
+  stripUndefinedDeep,
   withWorkspaceLock,
 } from './io.ts'
+import {
+  jobFromCsvRow,
+  jobToCsvRow,
+  STAGE_RANK,
+  TERMINAL_STAGES,
+  type JobAvailability,
+  type JobRecord,
+  type JobStage,
+} from './job-types.ts'
+import { recordApplicationUnlocked } from './applications.ts'
 
-export type JobAvailability = 'unknown' | 'open' | 'closed'
-
-export type JobStage =
-  | 'exploring'
-  | 'preparing'
-  | 'applied'
-  | 'interview'
-  | 'offer'
-  | 'rejected'
-  | 'withdrawn'
-
-export const TERMINAL_STAGES: ReadonlySet<JobStage> = new Set([
-  'offer',
-  'rejected',
-  'withdrawn',
-])
-
-export const STAGE_RANK: Record<JobStage, number> = {
-  exploring: 0,
-  preparing: 1,
-  applied: 2,
-  interview: 3,
-  offer: 4,
-  rejected: 4,
-  withdrawn: 4,
+export {
+  jobFromCsvRow,
+  jobToCsvRow,
+  STAGE_RANK,
+  TERMINAL_STAGES,
+  type JobAvailability,
+  type JobRecord,
+  type JobStage,
 }
-
-export interface JobRecord {
-  job_key: string
-  company: string
-  batch: string
-  role: string
-  location: string
-  source_url: string
-  verified_at: string
-  availability: JobAvailability
-  assessment: string
-  stage: JobStage
-  followed: boolean
-  deadline: string
-  follow_up_on: string
-  next_action: string
-}
-
-const VALID_AVAILABILITIES = new Set<JobAvailability>(['unknown', 'open', 'closed'])
-const VALID_STAGES = new Set<JobStage>([
-  'exploring',
-  'preparing',
-  'applied',
-  'interview',
-  'offer',
-  'rejected',
-  'withdrawn',
-])
 
 const TRACKING_QUERY_PARAMS = new Set([
   'spread',
@@ -100,7 +67,22 @@ export function normalizeJobUrl(raw: string): string {
       }
     }
     parsed.search = kept.toString()
-    // Normalize trailing slash on pathname except root "/"
+    if (parsed.hash.includes('?')) {
+      const qIdx = parsed.hash.indexOf('?')
+      const hashPath = parsed.hash.slice(0, qIdx)
+      const hashParams = new URLSearchParams(parsed.hash.slice(qIdx + 1))
+      const keptHash = new URLSearchParams()
+      const hashKeys = [...hashParams.keys()].sort()
+      for (const key of hashKeys) {
+        const lower = key.toLowerCase()
+        if (lower.startsWith('utm_') || TRACKING_QUERY_PARAMS.has(lower)) continue
+        for (const value of hashParams.getAll(key)) {
+          keptHash.append(key, value)
+        }
+      }
+      const nextHashQuery = keptHash.toString()
+      parsed.hash = nextHashQuery ? `${hashPath}?${nextHashQuery}` : hashPath
+    }
     if (parsed.pathname.length > 1 && parsed.pathname.endsWith('/')) {
       parsed.pathname = parsed.pathname.slice(0, -1)
     }
@@ -108,47 +90,6 @@ export function normalizeJobUrl(raw: string): string {
     return parsed.toString()
   } catch {
     return trimmed
-  }
-}
-
-export function jobFromCsvRow(row: Record<string, string>): JobRecord {
-  const availRaw = (row.availability ?? '').trim().toLowerCase() as JobAvailability
-  const stageRaw = (row.stage ?? '').trim().toLowerCase() as JobStage
-  const followedRaw = (row.followed ?? '').trim().toLowerCase()
-  return {
-    job_key: (row.job_key ?? '').trim(),
-    company: (row.company ?? '').trim(),
-    batch: (row.batch ?? '').trim(),
-    role: (row.role ?? '').trim(),
-    location: (row.location ?? '').trim(),
-    source_url: (row.source_url ?? '').trim(),
-    verified_at: (row.verified_at ?? '').trim(),
-    availability: VALID_AVAILABILITIES.has(availRaw) ? availRaw : 'unknown',
-    assessment: (row.assessment ?? '').trim(),
-    stage: VALID_STAGES.has(stageRaw) ? stageRaw : 'exploring',
-    followed: followedRaw === 'true' || followedRaw === '1' || followedRaw === 'yes',
-    deadline: (row.deadline ?? '').trim(),
-    follow_up_on: (row.follow_up_on ?? '').trim(),
-    next_action: (row.next_action ?? '').trim(),
-  }
-}
-
-export function jobToCsvRow(job: JobRecord): Record<string, string> {
-  return {
-    job_key: job.job_key,
-    company: job.company,
-    batch: job.batch,
-    role: job.role,
-    location: job.location,
-    source_url: job.source_url,
-    verified_at: job.verified_at,
-    availability: job.availability,
-    assessment: job.assessment,
-    stage: job.stage,
-    followed: job.followed ? 'true' : 'false',
-    deadline: job.deadline,
-    follow_up_on: job.follow_up_on,
-    next_action: job.next_action,
   }
 }
 
@@ -177,7 +118,11 @@ export function generateJobKey(
   role: string,
   identity?: string,
 ): string {
-  const base = [sanitizeSlug(company, 'co'), sanitizeSlug(batch || 'general', 'batch'), sanitizeSlug(role, 'role')].join('-')
+  const base = [
+    sanitizeSlug(company, 'co'),
+    sanitizeSlug(batch || 'general', 'batch'),
+    sanitizeSlug(role, 'role'),
+  ].join('-')
   const hash = createHash('sha256')
     .update(`${company}\0${batch}\0${role}\0${identity ?? ''}`)
     .digest('hex')
@@ -186,7 +131,7 @@ export function generateJobKey(
 }
 
 function dossierPath(workspaceRoot: string, jobKey: string): string {
-  return join(careerPaths(workspaceRoot).dossiersDir, `${jobKey}.md`)
+  return resolveWithinWorkspace(careerPaths(workspaceRoot).dossiersDir, `${jobKey}.md`)
 }
 
 function extractDossierExternalId(markdown: string): string {
@@ -194,11 +139,27 @@ function extractDossierExternalId(markdown: string): string {
   return match ? match[1].trim() : ''
 }
 
+function normalizeForDedup(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+function ensureMetaLine(markdown: string, label: string, value: string | undefined): string {
+  const trimmed = value?.trim()
+  if (!trimmed) return markdown
+  const prefix = `- ${label}:`
+  if (markdown.includes(prefix)) return markdown
+  return markdown.replace(/(^## 基本信息\n)/m, `$1${prefix} ${trimmed}\n`)
+}
+
 function buildDossierMarkdown(
   job: JobRecord,
   extra: {
     external_job_id?: string
+    department?: string
     channel?: string
+    channel_source?: string
+    referral_entry?: string
+    applied_at?: string
     jd_text?: string
     rules?: string
     deduction?: string
@@ -214,26 +175,37 @@ function buildDossierMarkdown(
   const now = localTodayIso()
   if (existingContent) {
     let next = existingContent
-    if (extra.external_job_id && !extractDossierExternalId(next)) {
-      next = next.replace(/(^## 基本信息\n)/m, `$1- 职位ID: ${extra.external_job_id}\n`)
-    }
+    next = ensureMetaLine(next, '职位ID', extra.external_job_id)
+    next = ensureMetaLine(next, '部门/团队', extra.department)
+    next = ensureMetaLine(next, '投递渠道', extra.channel)
+    next = ensureMetaLine(next, '渠道出处', extra.channel_source)
+    next = ensureMetaLine(next, '邮箱/内推入口', extra.referral_entry)
+    next = ensureMetaLine(next, '投递日期', extra.applied_at)
+    next = ensureMetaLine(next, '历史简历', extra.historical_resume_note)
+
+    const normExisting = normalizeForDedup(next)
     const updates: string[] = []
-    if (extra.jd_text) {
+
+    if (extra.jd_text?.trim() && !normExisting.includes(normalizeForDedup(extra.jd_text))) {
       updates.push(`\n### 更新的 JD 原文（${extra.source_date ?? now}）\n\n${extra.jd_text.trim()}\n`)
     }
     if (extra.verification_failed) {
-      updates.push(`\n- [${now}] 复查未核实（保留旧原文与上次核验日 ${job.verified_at || '未知'}）：${extra.failure_note || '页面不可达或需登录验证'}\n`)
+      const noteText = extra.failure_note || '页面不可达或需登录验证'
+      const line = `- [${now}] 复查未核实（保留旧原文与上次核验日 ${job.verified_at || '未知'}）：${noteText}`
+      if (!next.includes(line)) {
+        updates.push(`\n${line}\n`)
+      }
     }
-    if (extra.rules) {
+    if (extra.rules?.trim() && !normExisting.includes(normalizeForDedup(extra.rules))) {
       updates.push(`\n### 校招规则补充（${now}）\n\n${extra.rules.trim()}\n`)
     }
-    if (extra.deduction) {
+    if (extra.deduction?.trim() && !normExisting.includes(normalizeForDedup(extra.deduction))) {
       updates.push(`\n### 工作推演与缺口（${now}）\n\n${extra.deduction.trim()}\n`)
     }
-    if (extra.comparison) {
+    if (extra.comparison?.trim() && !normExisting.includes(normalizeForDedup(extra.comparison))) {
       updates.push(`\n### 对照反馈（${now}）\n\n${extra.comparison.trim()}\n`)
     }
-    if (extra.receipt_note) {
+    if (extra.receipt_note?.trim() && !normExisting.includes(normalizeForDedup(extra.receipt_note))) {
       updates.push(`\n- [${now}] 回执/反馈：${extra.receipt_note.trim()}\n`)
     }
     return updates.length > 0 ? `${next.trimEnd()}\n${updates.join('')}` : next
@@ -245,12 +217,16 @@ function buildDossierMarkdown(
     '## 基本信息',
     `- job_key: ${job.job_key}`,
     `- 批次: ${job.batch || '未标注'}`,
+    ...(extra.department?.trim() ? [`- 部门/团队: ${extra.department.trim()}`] : []),
     `- 地点: ${job.location || '未标注'}`,
-    ...(extra.external_job_id ? [`- 职位ID: ${extra.external_job_id}`] : []),
-    ...(extra.channel ? [`- 投递渠道: ${extra.channel}`] : []),
+    ...(extra.external_job_id?.trim() ? [`- 职位ID: ${extra.external_job_id.trim()}`] : []),
+    ...(extra.channel?.trim() ? [`- 投递渠道: ${extra.channel.trim()}`] : []),
+    ...(extra.channel_source?.trim() ? [`- 渠道出处: ${extra.channel_source.trim()}`] : []),
+    ...(extra.referral_entry?.trim() ? [`- 邮箱/内推入口: ${extra.referral_entry.trim()}`] : []),
+    ...(extra.applied_at?.trim() ? [`- 投递日期: ${extra.applied_at.trim()}`] : []),
     `- 来源链接: ${job.source_url || '无'}`,
     `- 上次核验日: ${job.verified_at || '未核实'}`,
-    ...(extra.historical_resume_note ? [`- 历史简历: ${extra.historical_resume_note}`] : []),
+    ...(extra.historical_resume_note?.trim() ? [`- 历史简历: ${extra.historical_resume_note.trim()}`] : []),
     '',
     '## JD 原文',
     extra.jd_text?.trim()
@@ -272,7 +248,7 @@ function buildDossierMarkdown(
       : job.verified_at
         ? [`- [${job.verified_at}] 首次核验入库`]
         : [`- [${now}] 建档（待核实）`]),
-    ...(extra.receipt_note ? [`- [${now}] 历史回执/反馈：${extra.receipt_note.trim()}`] : []),
+    ...(extra.receipt_note?.trim() ? [`- [${now}] 历史回执/反馈：${extra.receipt_note.trim()}`] : []),
     '',
   ]
   return lines.join('\n')
@@ -282,6 +258,7 @@ export interface UpsertJobInput {
   job_key?: string
   company: string
   batch?: string
+  department?: string
   role: string
   location?: string
   source_url?: string
@@ -295,6 +272,9 @@ export interface UpsertJobInput {
   follow_up_on?: string
   next_action?: string
   channel?: string
+  channel_source?: string
+  referral_entry?: string
+  applied_at?: string
   jd_text?: string
   rules?: string
   deduction?: string
@@ -315,6 +295,7 @@ export type UpsertJobResult =
     readonly status: 'created' | 'updated'
     readonly job: JobRecord
     readonly dossier_path: string
+    readonly application_id?: string
   }
   | {
     readonly status: 'possible_duplicate'
@@ -322,7 +303,10 @@ export type UpsertJobResult =
     readonly candidates: JobRecord[]
   }
 
-async function readAllDossierIds(workspaceRoot: string, jobs: readonly JobRecord[]): Promise<Map<string, string>> {
+async function readAllDossierIds(
+  workspaceRoot: string,
+  jobs: readonly JobRecord[],
+): Promise<Map<string, string>> {
   const map = new Map<string, string>()
   for (const j of jobs) {
     const dp = dossierPath(workspaceRoot, j.job_key)
@@ -382,24 +366,27 @@ export async function upsertJob(
         (j) => j.company === company && j.batch === batch && j.role === role,
       )
       if (sameName.length > 0) {
-        return {
-          status: 'possible_duplicate',
+        return stripUndefinedDeep({
+          status: 'possible_duplicate' as const,
           message: `发现同批次同名岗位「${company} · ${role}」（共 ${sameName.length} 条），缺乏可靠职位 ID 或链接匹配，未自动合并。请确认是否为同一岗位或传入 job_key / external_job_id / source_url。`,
           candidates: sameName,
-        }
+        })
       }
     }
 
+    let status: 'created' | 'updated'
+    let savedJob: JobRecord
+    let dp: string
+
     if (existingIdx >= 0) {
       const prev = jobs[existingIdx]
-      const updated: JobRecord = {
+      savedJob = {
         ...prev,
         company: company || prev.company,
         batch: batch || prev.batch,
         role: role || prev.role,
         location: input.location?.trim() || prev.location,
         source_url: input.source_url?.trim() || prev.source_url,
-        // Contract §4.2: failed verification NEVER overwrites verified_at or flips availability to closed
         verified_at: input.verification_failed
           ? prev.verified_at
           : input.verified_at?.trim() || prev.verified_at,
@@ -425,41 +412,57 @@ export async function upsertJob(
           ? (prev.next_action || input.next_action?.trim() || '')
           : (input.next_action?.trim() ?? prev.next_action),
       }
-      jobs[existingIdx] = updated
-      const dp = dossierPath(workspaceRoot, updated.job_key)
+      jobs[existingIdx] = savedJob
+      dp = dossierPath(workspaceRoot, savedJob.job_key)
       const prevDossier = (await exists(dp)) ? await readFile(dp, 'utf8') : undefined
-      await atomicWriteFile(dp, buildDossierMarkdown(updated, input, prevDossier))
+      await atomicWriteFile(dp, buildDossierMarkdown(savedJob, input, prevDossier))
       await writeJobsUnlocked(workspaceRoot, jobs)
-      return { status: 'updated', job: updated, dossier_path: dp }
+      status = 'updated'
+    } else {
+      const jobKey =
+        input.job_key?.trim() ||
+        generateJobKey(company, batch, role, extId || normUrl || `${jobs.length}`)
+
+      savedJob = {
+        job_key: jobKey,
+        company,
+        batch,
+        role,
+        location: input.location?.trim() ?? '',
+        source_url: input.source_url?.trim() ?? '',
+        verified_at: input.verification_failed ? '' : (input.verified_at?.trim() ?? ''),
+        availability: input.verification_failed ? 'unknown' : (input.availability ?? 'unknown'),
+        assessment: input.assessment?.trim() ?? '',
+        stage: input.stage ?? 'exploring',
+        followed: input.followed ?? false,
+        deadline: input.deadline?.trim() ?? '',
+        follow_up_on: input.follow_up_on?.trim() ?? '',
+        next_action: input.next_action?.trim() ?? '',
+      }
+      jobs.push(savedJob)
+      dp = dossierPath(workspaceRoot, jobKey)
+      await atomicWriteFile(dp, buildDossierMarkdown(savedJob, input))
+      await writeJobsUnlocked(workspaceRoot, jobs)
+      status = 'created'
     }
 
-    // Create new job
-    const jobKey =
-      input.job_key?.trim() ||
-      generateJobKey(company, batch, role, extId || normUrl || `${jobs.length}`)
-
-    const created: JobRecord = {
-      job_key: jobKey,
-      company,
-      batch,
-      role,
-      location: input.location?.trim() ?? '',
-      source_url: input.source_url?.trim() ?? '',
-      verified_at: input.verification_failed ? '' : (input.verified_at?.trim() ?? ''),
-      availability: input.verification_failed ? 'unknown' : (input.availability ?? 'unknown'),
-      assessment: input.assessment?.trim() ?? '',
-      stage: input.stage ?? 'exploring',
-      followed: input.followed ?? false,
-      deadline: input.deadline?.trim() ?? '',
-      follow_up_on: input.follow_up_on?.trim() ?? '',
-      next_action: input.next_action?.trim() ?? '',
+    // P1 #5: When upserting with stage='applied', run unified archival flow so snapshot is created
+    let applicationId: string | undefined
+    if (input.stage === 'applied' && !input.preserve_manual) {
+      const appRes = await recordApplicationUnlocked(workspaceRoot, {
+        job_key: savedJob.job_key,
+        applied_at: input.applied_at,
+        note: input.receipt_note,
+      })
+      applicationId = appRes.application_id
     }
 
-    jobs.push(created)
-    const dp = dossierPath(workspaceRoot, jobKey)
-    await atomicWriteFile(dp, buildDossierMarkdown(created, input))
-    await writeJobsUnlocked(workspaceRoot, jobs)
-    return { status: 'created', job: created, dossier_path: dp }
+    return stripUndefinedDeep({
+      status,
+      job: savedJob,
+      dossier_path: dp,
+      ...(applicationId ? { application_id: applicationId } : {}),
+    })
   })
 }
 
@@ -479,7 +482,6 @@ export interface UpdateJobStatusInput {
   deadline?: string
   follow_up_on?: string
   next_action?: string
-  /** Optional baseline values read before editing; mismatch returns conflict instead of overwriting. */
   expected?: Partial<Record<keyof JobRecord, string | boolean>>
 }
 
@@ -524,7 +526,6 @@ export async function updateJobStatus(
       ...current,
       followed: input.toggle_follow ? !current.followed : (input.followed ?? current.followed),
       stage: input.stage ?? current.stage,
-      // Closing a job never clears stage
       availability: input.availability ?? current.availability,
       assessment: input.assessment !== undefined ? input.assessment : current.assessment,
       deadline: input.deadline !== undefined ? input.deadline : current.deadline,
@@ -557,16 +558,30 @@ function mapLegacyAvailability(raw: string): JobAvailability {
   return 'unknown'
 }
 
+function formatBatchRuleLine(row: Record<string, string>): string {
+  const parts: string[] = []
+  const label = [row['届别'], row['招聘类型']].filter(Boolean).join('')
+  if (row['开放状态']) parts.push(`开放状态=${row['开放状态']}`)
+  if (row['开始日']) parts.push(`开始=${row['开始日']}`)
+  if (row['截止日']) parts.push(`截止=${row['截止日']}`)
+  if (row['志愿及跨批次规则']) parts.push(`规则=${row['志愿及跨批次规则']}`)
+  if (row['往年参考']) parts.push(`往年参考=${row['往年参考']}`)
+  if (row['官方来源']) parts.push(`来源=${row['官方来源']}`)
+  if (parts.length === 0) return ''
+  return `- 批次「${label || '通用'}」：${parts.join('；')}`
+}
+
 export interface ImportLegacyResult {
   readonly imported: number
   readonly updated: number
   readonly skipped_duplicates: number
   readonly total_rows: number
+  readonly batch_rules_merged: number
 }
 
 /**
- * Import Chinese campus-recruitment CSV (e.g. `career-plan/求职/岗位.csv`)
- * preserving manual fields on re-import and resolving relative `历史JD` links.
+ * Import user-specified read-only Chinese campus-recruitment CSV (e.g. `career-plan/求职/岗位.csv`)
+ * preserving manual fields on re-import, keeping dossiers idempotent, and merging sibling `批次.csv` rules.
  */
 export async function importLegacyJobsCsv(
   workspaceRoot: string,
@@ -577,9 +592,16 @@ export async function importLegacyJobsCsv(
   const rows = parseCsvObjects(raw)
   const csvDir = dirname(absCsvPath)
 
+  // Read sibling 批次.csv if present
+  const batchCsvPath = join(csvDir, '批次.csv')
+  const batchRows = (await exists(batchCsvPath))
+    ? parseCsvObjects(await readFile(batchCsvPath, 'utf8'))
+    : []
+
   let imported = 0
   let updated = 0
   let skipped_duplicates = 0
+  let batch_rules_merged = 0
 
   for (const row of rows) {
     const company = (row['企业'] ?? row.company ?? '').trim()
@@ -587,6 +609,7 @@ export async function importLegacyJobsCsv(
     if (!company || !role) continue
 
     const batch = (row['批次'] ?? row.batch ?? '').trim()
+    const department = (row['部门或团队'] ?? row.department ?? '').trim()
     const extId = (row['职位ID'] ?? row.external_job_id ?? '').trim()
     const location = (row['工作地'] ?? row.location ?? '').trim()
     const sourceUrl = (row['岗位链接'] ?? row.source_url ?? '').trim()
@@ -595,12 +618,15 @@ export async function importLegacyJobsCsv(
     const deadline = (row['截止日'] ?? row.deadline ?? '').trim()
     const followUpOn = (row['跟进日'] ?? row.follow_up_on ?? '').trim()
     const nextAction = (row['下一步'] ?? row.next_action ?? '').trim()
+    const appliedAt = (row['投递日期'] ?? row.applied_at ?? '').trim()
     const stageRaw = (row['投递进度'] ?? row.stage ?? '').trim()
     const stage = mapLegacyStage(stageRaw)
     const availability = mapLegacyAvailability(row['当前状态'] ?? row.availability ?? '')
     const assessment = (row['匹配点与缺口'] ?? row.assessment ?? '').trim()
     const receipt = (row['回执或反馈'] ?? '').trim()
     const channel = (row['首选投递方式'] ?? '').trim()
+    const channelSource = (row['渠道出处'] ?? row.channel_source ?? '').trim()
+    const referralEntry = (row['团队公开邮箱或内推入口'] ?? row.referral_entry ?? '').trim()
     const relJd = (row['历史JD'] ?? '').trim()
     const resumeField = (row['简历与作品'] ?? '').trim()
 
@@ -618,9 +644,25 @@ export async function importLegacyJobsCsv(
     if (row['转正条件']) ruleParts.push(`- 转正条件：${row['转正条件']}`)
     if (row['标题附件及投递顺序']) ruleParts.push(`- 标题附件及投递顺序：${row['标题附件及投递顺序']}`)
 
+    // Merge matching sibling 批次.csv rules for this company
+    const matchingBatchLines = batchRows
+      .filter((b) => (b['企业'] ?? '').trim() === company)
+      .filter((b) => {
+        const year = (b['届别'] ?? '').trim()
+        return !year || year === '待核实' || !batch || batch.includes(year)
+      })
+      .map(formatBatchRuleLine)
+      .filter(Boolean)
+
+    if (matchingBatchLines.length > 0) {
+      ruleParts.push(...matchingBatchLines)
+      batch_rules_merged += matchingBatchLines.length
+    }
+
     const res = await upsertJob(workspaceRoot, {
       company,
       batch,
+      department,
       role,
       location,
       source_url: sourceUrl,
@@ -633,6 +675,9 @@ export async function importLegacyJobsCsv(
       follow_up_on: followUpOn,
       next_action: nextAction,
       channel,
+      channel_source: channelSource,
+      referral_entry: referralEntry,
+      applied_at: appliedAt,
       jd_text: jdText,
       source_date: sourceDate || verifiedAt || undefined,
       rules: ruleParts.length > 0 ? ruleParts.join('\n') : undefined,
@@ -649,5 +694,5 @@ export async function importLegacyJobsCsv(
     else skipped_duplicates++
   }
 
-  return { imported, updated, skipped_duplicates, total_rows: rows.length }
+  return { imported, updated, skipped_duplicates, total_rows: rows.length, batch_rules_merged }
 }

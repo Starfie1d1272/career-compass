@@ -10,6 +10,7 @@ import type { RenderBullet, RenderModel, RenderSection } from './models.ts'
 import { formatDate, formatDateRange } from './format-date.ts'
 import { inlineMdProps } from './inline-md.ts'
 import { DEFAULT_LAYOUT_OPTIONS, resolveLayoutTokens, type LayoutOptions } from './layout.ts'
+import { buildHeaderContactParts, isSafeImageSrc } from './resume-parts.ts'
 import { getResumeTemplate, type ResumeTemplateStyle } from './templates.ts'
 
 export type EvidenceStatus = 'verified' | 'needs_review' | 'none'
@@ -352,11 +353,8 @@ export function ResumeRenderer({
   const tokens = resolveLayoutTokens(layout)
   const bulletOpts = { pointerStatus, activePointer, onSelectPointer, printMode }
 
-  const contactItems = [
-    model.header.contactLine1,
-    model.header.contactLine2,
-    ...model.header.socialLinks.map((s) => s.label),
-  ].filter(Boolean)
+  const contactParts = buildHeaderContactParts(model.header)
+  const photoSrc = isSafeImageSrc(model.header.photo) ? model.header.photo!.trim() : null
 
   return (
     <div
@@ -383,31 +381,46 @@ export function ResumeRenderer({
           flexDirection: template.header.layout === 'stacked' ? 'column' : 'row',
           justifyContent: 'space-between',
           alignItems: template.header.layout === 'stacked' ? 'flex-start' : 'flex-end',
-          gap: 6,
+          gap: 10,
           paddingBottom: 6,
           borderBottom: `1px solid ${template.colors.ruleLight}`,
         }}
       >
-        <div>
-          <h1
-            style={{
-              margin: 0,
-              fontSize: Math.round(tokens.font.name * template.header.nameScale),
-              fontWeight: template.header.nameWeight,
-              color: template.colors.name,
-              lineHeight: 1.2,
-            }}
-          >
-            {model.header.name}
-          </h1>
-          {model.header.headline && (
-            <div style={{ fontSize: tokens.font.headline, color: template.colors.meta, marginTop: 2 }}>
-              {model.header.headline}
-            </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+          {photoSrc && (
+            <img
+              src={photoSrc}
+              alt={model.header.name}
+              style={{
+                width: 56,
+                height: 70,
+                objectFit: 'cover',
+                borderRadius: 4,
+                flexShrink: 0,
+              }}
+            />
           )}
+          <div style={{ minWidth: 0 }}>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: Math.round(tokens.font.name * template.header.nameScale),
+                fontWeight: template.header.nameWeight,
+                color: template.colors.name,
+                lineHeight: 1.2,
+              }}
+            >
+              {model.header.name}
+            </h1>
+            {model.header.headline && (
+              <div style={{ fontSize: tokens.font.headline, color: template.colors.meta, marginTop: 2 }}>
+                {model.header.headline}
+              </div>
+            )}
+          </div>
         </div>
 
-        {contactItems.length > 0 && (
+        {contactParts.length > 0 && (
           <div
             style={{
               fontSize: tokens.font.meta,
@@ -416,7 +429,23 @@ export function ResumeRenderer({
               textAlign: template.header.layout === 'stacked' ? 'left' : 'right',
             }}
           >
-            {contactItems.join(template.header.socialSeparator)}
+            {contactParts.map((part, idx) => (
+              <span key={`${part.label}-${idx}`}>
+                {idx > 0 ? template.header.socialSeparator : null}
+                {part.href ? (
+                  <a
+                    href={part.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'inherit', textDecoration: 'underline', textDecorationColor: template.colors.ruleLight }}
+                  >
+                    {part.label}
+                  </a>
+                ) : (
+                  part.label
+                )}
+              </span>
+            ))}
           </div>
         )}
       </header>

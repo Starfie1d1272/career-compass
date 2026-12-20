@@ -1,37 +1,40 @@
 /**
  * Build a completely isolated, self-contained A4 print HTML document from the
- * same compiled RenderModel — free of DSH host themes, chrome, buttons, or evidence badges.
+ * same compiled RenderModel, shared contact/photo helpers, and safe inline Markdown
+ * renderer — free of host themes, chrome, buttons, or evidence badges.
  */
 import type { RenderModel } from './models.ts'
 import { formatDate, formatDateRange } from './format-date.ts'
-import { renderInlineMd } from './inline-md.ts'
+import { escapeHtml, renderInlineMd } from './inline-md.ts'
 import { DEFAULT_LAYOUT_OPTIONS, resolveLayoutTokens } from './layout.ts'
+import { buildHeaderContactParts, isSafeImageSrc } from './resume-parts.ts'
 import { getResumeTemplate } from './templates.ts'
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
 
 export function buildStandalonePrintHtml(model: RenderModel): string {
   const template = getResumeTemplate(model.templateId)
   const tokens = resolveLayoutTokens(DEFAULT_LAYOUT_OPTIONS)
   const title = escapeHtml(model.documentTitle || model.header.name || 'Resume')
 
-  const contacts = [
-    model.header.contactLine1,
-    model.header.contactLine2,
-    ...model.header.socialLinks.map((s) => s.label),
-  ].filter(Boolean)
+  const contactParts = buildHeaderContactParts(model.header)
+  const contactsHtml = contactParts
+    .map((part) =>
+      part.href
+        ? `<a href="${escapeHtml(part.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(part.label)}</a>`
+        : escapeHtml(part.label),
+    )
+    .join(escapeHtml(template.header.socialSeparator))
+
+  const photoHtml = isSafeImageSrc(model.header.photo)
+    ? `<img class="photo" src="${escapeHtml(model.header.photo!.trim())}" alt="${escapeHtml(model.header.name)}" />`
+    : ''
 
   const summaryHtml =
     model.header.summaryItems.length > 0
       ? `<ul class="bullets">${model.header.summaryItems
-          .map((b) => `<li><span class="marker">${escapeHtml(template.bullet.marker)}</span><span>${renderInlineMd(b.text)}</span></li>`)
+          .map(
+            (b) =>
+              `<li><span class="marker">${escapeHtml(template.bullet.marker)}</span><span>${renderInlineMd(b.text)}</span></li>`,
+          )
           .join('')}</ul>`
       : ''
 
@@ -48,7 +51,10 @@ export function buildStandalonePrintHtml(model: RenderModel): string {
             const bullets =
               entry.bulletItems.length > 0
                 ? `<ul class="bullets">${entry.bulletItems
-                    .map((b) => `<li><span class="marker">${escapeHtml(template.bullet.marker)}</span><span>${renderInlineMd(b.text)}</span></li>`)
+                    .map(
+                      (b) =>
+                        `<li><span class="marker">${escapeHtml(template.bullet.marker)}</span><span>${renderInlineMd(b.text)}</span></li>`,
+                    )
                     .join('')}</ul>`
                 : ''
             const kw =
@@ -93,7 +99,10 @@ export function buildStandalonePrintHtml(model: RenderModel): string {
             const bullets =
               a.bulletItems.length > 0
                 ? `<ul class="bullets">${a.bulletItems
-                    .map((b) => `<li><span class="marker">${escapeHtml(template.bullet.marker)}</span><span>${renderInlineMd(b.text)}</span></li>`)
+                    .map(
+                      (b) =>
+                        `<li><span class="marker">${escapeHtml(template.bullet.marker)}</span><span>${renderInlineMd(b.text)}</span></li>`,
+                    )
                     .join('')}</ul>`
                 : ''
             return `<article class="entry"><div class="entry-head"><div><strong>${escapeHtml(a.name)}</strong>${a.awarder ? ` · ${escapeHtml(a.awarder)}` : ''}</div><span class="date">${escapeHtml(formatDate(a.date, model.lang))}</span></div>${bullets}</article>`
@@ -103,7 +112,10 @@ export function buildStandalonePrintHtml(model: RenderModel): string {
       }
 
       const rows = sec.rows
-        .map((r) => `<div class="kv"><strong>${escapeHtml(r.label)}</strong><span>${escapeHtml(r.value)}</span></div>`)
+        .map(
+          (r) =>
+            `<div class="kv"><strong>${escapeHtml(r.label)}</strong><span>${escapeHtml(r.value)}</span></div>`,
+        )
         .join('')
       return `<section>${head}<div class="stack">${rows}</div></section>`
     })
@@ -135,10 +147,17 @@ export function buildStandalonePrintHtml(model: RenderModel): string {
       background: #ffffff;
     }
     header {
+      display: flex;
+      flex-direction: ${template.header.layout === 'stacked' ? 'column' : 'row'};
+      justify-content: space-between;
+      align-items: ${template.header.layout === 'stacked' ? 'flex-start' : 'flex-end'};
+      gap: 10px;
       padding-bottom: 6px;
       border-bottom: 1px solid ${template.colors.ruleLight};
       margin-bottom: 8px;
     }
+    .identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .photo { width: 56px; height: 70px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
     h1 {
       margin: 0;
       font-size: ${Math.round(tokens.font.name * template.header.nameScale)}px;
@@ -147,7 +166,13 @@ export function buildStandalonePrintHtml(model: RenderModel): string {
       line-height: 1.2;
     }
     .headline { font-size: ${tokens.font.headline}px; color: ${template.colors.meta}; margin-top: 2px; }
-    .contacts { font-size: ${tokens.font.meta}px; color: ${template.colors.meta}; margin-top: 4px; }
+    .contacts {
+      font-size: ${tokens.font.meta}px;
+      color: ${template.colors.meta};
+      max-width: ${template.header.contactMaxWidth}px;
+      text-align: ${template.header.layout === 'stacked' ? 'left' : 'right'};
+    }
+    .contacts a, .bullets a { color: inherit; text-decoration: underline; text-decoration-color: ${template.colors.ruleLight}; }
     section { margin-top: ${tokens.sectionGap}px; }
     .sec-head {
       font-size: ${tokens.font.sectionHead}px;
@@ -184,9 +209,14 @@ export function buildStandalonePrintHtml(model: RenderModel): string {
 <body>
   <main class="paper">
     <header>
-      <h1>${escapeHtml(model.header.name)}</h1>
-      ${model.header.headline ? `<div class="headline">${escapeHtml(model.header.headline)}</div>` : ''}
-      ${contacts.length > 0 ? `<div class="contacts">${escapeHtml(contacts.join(template.header.socialSeparator))}</div>` : ''}
+      <div class="identity">
+        ${photoHtml}
+        <div>
+          <h1>${escapeHtml(model.header.name)}</h1>
+          ${model.header.headline ? `<div class="headline">${escapeHtml(model.header.headline)}</div>` : ''}
+        </div>
+      </div>
+      ${contactsHtml ? `<div class="contacts">${contactsHtml}</div>` : ''}
     </header>
     ${summaryHtml}
     ${sectionsHtml}

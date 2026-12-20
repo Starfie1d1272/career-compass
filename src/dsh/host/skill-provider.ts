@@ -2,9 +2,9 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseDocument } from 'yaml'
-import type { HostContext, SkillCandidate, SkillDefinition } from '../types/dsh.ts'
+import type { HostContext, SkillCandidate, SkillDefinition } from '../types.ts'
 
-const PROVIDER_NAME = 'dsh-career'
+const PROVIDER_NAME = 'career-compass'
 const SKILL_NAME = 'career'
 const BUNDLED_RANK = 100
 
@@ -16,7 +16,11 @@ interface ParsedSkillFile {
 function parseSkillMarkdown(raw: string): ParsedSkillFile {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
   if (!match) {
-    return { description: 'Career exploration, campus recruitment tracking, evidence-linked resume tailoring, and interview preparation.', content: raw.trim() }
+    return {
+      description:
+        'Career exploration, campus recruitment tracking, evidence-linked resume tailoring, and interview preparation.',
+      content: raw.trim(),
+    }
   }
   const frontmatter = parseDocument(match[1]).toJSON() as { description?: unknown } | null
   const description =
@@ -27,11 +31,10 @@ function parseSkillMarkdown(raw: string): ParsedSkillFile {
 }
 
 export function resolveBundledSkillDir(): string {
-  // From lib/index.js -> ../skills/career ; from src/host/skill-provider.ts -> ../../skills/career
   if (typeof import.meta.url === 'string' && import.meta.url.startsWith('file:')) {
     const here = dirname(fileURLToPath(import.meta.url))
-    if (here.includes(`${sep}src${sep}host`)) {
-      return join(here, '..', '..', 'skills', SKILL_NAME)
+    if (here.includes(`${sep}src${sep}dsh${sep}host`)) {
+      return join(here, '..', '..', '..', 'skills', SKILL_NAME)
     }
     return join(here, '..', 'skills', SKILL_NAME)
   }
@@ -64,7 +67,7 @@ export function registerCareerSkillProvider(
         return { candidates: [candidate], complete: true }
       } catch (error) {
         if (options.signal?.aborted) throw error
-        ctx.logger?.warn?.(`[dsh-career] failed to list bundled skill: ${String(error)}`)
+        ctx.logger?.warn?.(`[career-compass] failed to list bundled skill: ${String(error)}`)
         return { candidates: [], complete: false }
       }
     },

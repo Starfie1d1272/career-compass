@@ -1,11 +1,10 @@
-import type { CommandResult, HostContext } from '../types/dsh.ts'
-import { resolveWorkspaceRoot } from './io.ts'
-import {
-  importLegacyJobsCsv,
-  updateJobStatus,
-  type JobStage,
-} from './jobs.ts'
+import { importLegacyJobsCsv, updateJobStatus, type JobStage } from './jobs.ts'
 import { recordApplication } from './applications.ts'
+
+export interface CareerCommandResult {
+  readonly kind: 'success' | 'error'
+  readonly text: string
+}
 
 const VALID_STAGES = new Set<JobStage>([
   'exploring',
@@ -19,17 +18,12 @@ const VALID_STAGES = new Set<JobStage>([
 
 /**
  * Parse `/career <subcommand> <arg1> [arg2...]` directly without invoking a model turn.
- *
- * Supported subcommands:
- * - `/career toggle-follow <job_key>`
- * - `/career mark-applied <job_key> [applied_at]`
- * - `/career update-status <job_key> <stage>`
- * - `/career import-csv <path>`
+ * Shared by DSH Host command handler and the local browser workbench HTTP API.
  */
 export async function executeCareerCommand(
   workspaceRoot: string,
   rawInput: string,
-): Promise<CommandResult> {
+): Promise<CareerCommandResult> {
   const parts = rawInput.trim().split(/\s+/).filter(Boolean)
   const sub = parts[0]
 
@@ -47,7 +41,10 @@ export async function executeCareerCommand(
         if (!jobKey) return { kind: 'error', text: 'Missing job_key for toggle-follow.' }
         const res = await updateJobStatus(workspaceRoot, { job_key: jobKey, toggle_follow: true })
         if (res.status !== 'updated') {
-          return { kind: 'error', text: res.status === 'not_found' ? res.message : 'Status conflict detected.' }
+          return {
+            kind: 'error',
+            text: res.status === 'not_found' ? res.message : 'Status conflict detected.',
+          }
         }
         return {
           kind: 'success',
@@ -87,7 +84,10 @@ export async function executeCareerCommand(
         }
         const res = await updateJobStatus(workspaceRoot, { job_key: jobKey, stage: stageRaw })
         if (res.status !== 'updated') {
-          return { kind: 'error', text: res.status === 'not_found' ? res.message : 'Status conflict detected.' }
+          return {
+            kind: 'error',
+            text: res.status === 'not_found' ? res.message : 'Status conflict detected.',
+          }
         }
         return {
           kind: 'success',
@@ -101,7 +101,7 @@ export async function executeCareerCommand(
         const res = await importLegacyJobsCsv(workspaceRoot, csvPath)
         return {
           kind: 'success',
-          text: `Imported ${res.imported}, updated ${res.updated}, skipped ${res.skipped_duplicates} (total ${res.total_rows}).`,
+          text: `Imported ${res.imported}, updated ${res.updated}, skipped ${res.skipped_duplicates} (total ${res.total_rows}, batch rules ${res.batch_rules_merged}).`,
         }
       }
 
@@ -117,16 +117,4 @@ export async function executeCareerCommand(
       text: error instanceof Error ? error.message : String(error),
     }
   }
-}
-
-export function registerCareerCommands(ctx: HostContext): () => void {
-  return ctx.commands.register({
-    name: 'career',
-    description: 'Direct career board mutations (no model turn): toggle-follow, mark-applied, update-status, import-csv',
-    input: { hint: '<toggle-follow|mark-applied|update-status|import-csv> <args>' },
-    handler: ({ agent, rawInput }) => {
-      const workspaceRoot = resolveWorkspaceRoot({ agent })
-      return executeCareerCommand(workspaceRoot, rawInput)
-    },
-  })
 }

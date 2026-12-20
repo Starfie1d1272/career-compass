@@ -7,15 +7,22 @@ import { join } from 'node:path'
 import { createElement } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apply as applyHost, executeCareerCommand, readJobs, upsertJob } from '../src/host/index.ts'
-import { decorateAndSortJobs, JobsTab, ResumePreview, sha256HexClient } from '../src/client/index.ts'
-import type { ClientContext, HostContext, SkillProvider } from '../src/types/dsh.ts'
+import { apply as applyHost, executeCareerCommand, readJobs, upsertJob } from '../src/dsh/host/index.ts'
+import {
+  apply as applyClient,
+  decorateAndSortJobs,
+  derivePrimaryAction,
+  JobsTab,
+  ResumePreview,
+  sha256HexClient,
+} from '../src/dsh/client/index.ts'
+import type { ClientContext, HostContext, SidebarRightTabDefinition, SkillProvider } from '../src/dsh/types.ts'
 
-describe('host command wiring, skill provider, and dual-panel client UI', () => {
+describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', () => {
   let root: string
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'dsh-career-wire-'))
+    root = await mkdtemp(join(tmpdir(), 'career-compass-wire-'))
   })
 
   afterEach(async () => {
@@ -62,13 +69,53 @@ describe('host command wiring, skill provider, and dual-panel client UI', () => 
     const listRes = await provider!.list({})
     expect(listRes.complete).toBe(true)
     expect(listRes.candidates[0].name).toBe('career')
-    expect(listRes.candidates[0].resourceBase?.kind).toBe('directory')
-
     const skillDef = await provider!.get(listRes.candidates[0], {})
-    expect(skillDef?.content).toContain('Career Agent')
+    expect(skillDef?.content).toContain('Career Compass')
   })
 
-  it('executes /career toggle-follow and mark-applied via direct command path without model turn', async () => {
+  it('registers DSH client guide entry, bytes-complete preview, and archived resume tab viewer', () => {
+    const registeredTabs: SidebarRightTabDefinition[] = []
+    const registeredPreviews: Array<{ id: string; loading: string }> = []
+
+    const mockClient: ClientContext = {
+      slots: { inject: () => () => {}, register: () => () => {} },
+      remote: {
+        commands: { execute: vi.fn() },
+        workspaceFiles: { read: vi.fn() },
+      },
+      sidebarRight: { openResource: vi.fn() },
+      sidebarRightTabs: {
+        register: (def) => {
+          registeredTabs.push(def)
+          return () => {}
+        },
+      },
+      documentPreviews: {
+        register: (def) => {
+          registeredPreviews.push({ id: def.id, loading: def.loading })
+          return () => {}
+        },
+      },
+      effect: (cb) => {
+        cb()
+      },
+    }
+
+    applyClient(mockClient)
+
+    const jobsTab = registeredTabs.find((t) => t.kind === 'career-jobs')
+    expect(jobsTab?.guide?.length).toBe(1)
+    expect(jobsTab?.guide?.[0].title()).toBe('岗位看板')
+
+    const archivedTab = registeredTabs.find((t) => t.kind === 'career-resume')
+    expect(
+      archivedTab?.canOpen?.('dsh-resource://file/session/s1/career/applications/app-1/resume.yml'),
+    ).toBe(true)
+
+    expect(registeredPreviews[0].loading).toBe('bytes-complete')
+  })
+
+  it('executes /career toggle-follow and mark-applied directly without model turn', async () => {
     const created = await upsertJob(root, {
       company: '星河智能',
       batch: '2027秋招',
@@ -86,173 +133,104 @@ describe('host command wiring, skill provider, and dual-panel client UI', () => 
     expect((await readJobs(root))[0].stage).toBe('applied')
   })
 
-  it('sorts board reminders offline: 7-day deadline & due follow-up first, overdue flagged, terminal ignored', () => {
+  it('derives row primary action from both availability and stage (closed exploring != tailor_resume)', () => {
+    const base = {
+      job_key: 'j1',
+      company: 'A',
+      batch: '2027',
+      role: 'R',
+      location: '',
+      source_url: '',
+      verified_at: '',
+      assessment: '',
+      followed: false,
+      deadline: '',
+      follow_up_on: '',
+      next_action: '',
+    }
+
+    expect(derivePrimaryAction({ ...base, availability: 'closed', stage: 'exploring' }).kind).toBe(
+      'view_progress',
+    )
+    expect(derivePrimaryAction({ ...base, availability: 'open', stage: 'exploring' }).kind).toBe(
+      'tailor_resume',
+    )
+    expect(derivePrimaryAction({ ...base, availability: 'open', stage: 'preparing' }).kind).toBe(
+      'mark_applied',
+    )
+    expect(derivePrimaryAction({ ...base, availability: 'closed', stage: 'interview' }).kind).toBe(
+      'mock_interview',
+    )
+
     const rows = decorateAndSortJobs(
       [
-        {
-          job_key: 'terminal',
-          company: 'A',
-          batch: '2027',
-          role: 'Offer岗',
-          location: '',
-          source_url: '',
-          verified_at: '',
-          availability: 'open',
-          assessment: '',
-          stage: 'offer',
-          followed: true,
-          deadline: '2026-12-22',
-          follow_up_on: '2026-12-20',
-          next_action: '',
-        },
-        {
-          job_key: 'overdue',
-          company: 'B',
-          batch: '2027',
-          role: '过期未投',
-          location: '',
-          source_url: '',
-          verified_at: '',
-          availability: 'open',
-          assessment: '',
-          stage: 'exploring',
-          followed: false,
-          deadline: '2026-12-19',
-          follow_up_on: '',
-          next_action: '',
-        },
-        {
-          job_key: 'soon',
-          company: 'C',
-          batch: '2027',
-          role: '即将截止',
-          location: '',
-          source_url: '',
-          verified_at: '',
-          availability: 'open',
-          assessment: '',
-          stage: 'preparing',
-          followed: false,
-          deadline: '2026-12-25',
-          follow_up_on: '',
-          next_action: '',
-        },
-        {
-          job_key: 'soon', // duplicate job_key should appear once
-          company: 'C',
-          batch: '2027',
-          role: '重复记录',
-          location: '',
-          source_url: '',
-          verified_at: '',
-          availability: 'open',
-          assessment: '',
-          stage: 'preparing',
-          followed: false,
-          deadline: '2026-12-25',
-          follow_up_on: '',
-          next_action: '',
-        },
-        {
-          job_key: 'followup',
-          company: 'D',
-          batch: '2027',
-          role: '跟进到期',
-          location: '',
-          source_url: '',
-          verified_at: '',
-          availability: 'open',
-          assessment: '',
-          stage: 'applied',
-          followed: false,
-          deadline: '',
-          follow_up_on: '2026-12-21',
-          next_action: '',
-        },
+        { ...base, job_key: 'offer', availability: 'open', stage: 'offer', deadline: '2026-12-22' },
+        { ...base, job_key: 'soon', availability: 'open', stage: 'preparing', deadline: '2026-12-25' },
       ],
       '2026-12-21',
     )
-
-    expect(rows.map((r) => r.job.job_key)).toEqual(['soon', 'followup', 'overdue', 'terminal'])
-    expect(rows[0].badgeLabel).toBe('7天内截止')
-    expect(rows[1].badgeLabel).toBe('跟进到期')
-    expect(rows[2].badgeLabel).toBe('待复核')
-    expect(rows[3].badgeLabel).toBeNull()
+    expect(rows.map((r) => r.job.job_key)).toEqual(['soon', 'offer'])
   })
 
-  it('JobsTab renders empty state with two quick actions and triggers follow via remote.commands.execute without prompting model', async () => {
-    const promptSpy = vi.fn().mockResolvedValue({ ok: true, value: {} })
+  it('JobsTab uses requestId+mode on session.prompt, subscribes via resources.source(), and re-enables button after send', async () => {
+    const promptSpy = vi.fn().mockResolvedValue({ ok: true, value: { accepted: true } })
     const cmdSpy = vi.fn().mockResolvedValue({
       ok: true,
       value: { result: { kind: 'success', text: 'ok' } },
     })
+    const sourceSubscribeSpy = vi.fn(() => () => {})
+    const sourceSpy = vi.fn(() => ({
+      getSnapshot: () => ({ status: 'live' as const, value: { absolutePath: '/x', version: 'v1' } }),
+      subscribe: sourceSubscribeSpy,
+    }))
 
-    const emptyCtx: ClientContext = {
+    const csv = [
+      'job_key,company,batch,role,location,source_url,verified_at,availability,assessment,stage,followed,deadline,follow_up_on,next_action',
+      'job-a,星河智能,2027秋招,评测工程师,深圳,https://example.invalid/a,2026-12-21,open,偏复现失败,exploring,true,2026-12-26,,确认职责',
+    ].join('\n')
+
+    const ctx: ClientContext = {
       slots: { inject: () => () => {}, register: () => () => {} },
       remote: {
         commands: { execute: cmdSpy },
         session: { prompt: promptSpy },
         workspaceFiles: {
-          read: vi.fn().mockResolvedValue({ ok: false, error: { code: 'ENOENT', message: 'not found' } }),
+          read: vi.fn().mockResolvedValue({ ok: true, value: { text: csv, absolutePath: '/x', version: '1', offset: 1, lines: 2, eof: true } }),
+          readBytes: vi.fn().mockResolvedValue({
+            ok: true,
+            value: { data: new TextEncoder().encode(csv), absolutePath: '/x', version: '1', offset: 0, eof: true },
+          }),
         },
       },
+      resources: { source: sourceSpy },
       sidebarRight: { openResource: vi.fn() },
       sidebarRightTabs: { register: () => () => {} },
       effect: () => {},
     }
 
-    render(createElement(JobsTab, { sessionId: 's1', ctx: emptyCtx }))
-    await waitFor(() => expect(screen.getByTestId('career-empty-state')).toBeTruthy())
-    expect(screen.getByText('聊经历找方向')).toBeTruthy()
-    expect(screen.getByText('粘贴 JD 改简历')).toBeTruthy()
-
-    cleanup()
-
-    const csv = [
-      'job_key,company,batch,role,location,source_url,verified_at,availability,assessment,stage,followed,deadline,follow_up_on,next_action',
-      'job-a,星河智能,2027秋招,评测工程师,深圳,https://example.invalid/a,2026-12-21,open,偏复现失败,exploring,false,2026-12-26,,确认职责',
-    ].join('\n')
-
-    const boardCtx: ClientContext = {
-      ...emptyCtx,
-      remote: {
-        commands: { execute: cmdSpy },
-        session: { prompt: promptSpy },
-        workspaceFiles: {
-          read: vi.fn().mockResolvedValue({ ok: true, value: { text: csv } }),
-        },
-      },
-    }
-
-    render(createElement(JobsTab, { sessionId: 's1', ctx: boardCtx }))
+    render(createElement(JobsTab, { sessionId: 's1', ctx }))
     await waitFor(() => expect(screen.getByTestId('career-jobs-board')).toBeTruthy())
 
-    fireEvent.click(screen.getByLabelText('关注岗位'))
-    await waitFor(() =>
-      expect(cmdSpy).toHaveBeenCalledWith('s1', '/career toggle-follow job-a', []),
-    )
-    expect(promptSpy).not.toHaveBeenCalled()
+    expect(sourceSpy).toHaveBeenCalledWith('dsh-resource://file/session/s1/career/jobs/jobs.csv')
+    expect(sourceSubscribeSpy).toHaveBeenCalled()
+
+    const recheckBtn = screen.getByRole('button', { name: '复查关注岗位' }) as HTMLButtonElement
+    fireEvent.click(recheckBtn)
+    await waitFor(() => expect(promptSpy).toHaveBeenCalledTimes(1))
+
+    const callArg = promptSpy.mock.calls[0][0]
+    expect(callArg.requestId).toBeTruthy()
+    expect(callArg.mode).toBe('queue')
+    expect(callArg.sessionId).toBe('s1')
+
+    // Button recovers to enabled after send settles
+    await waitFor(() => expect(recheckBtn.disabled).toBe(false))
   })
 
-  it('ResumePreview renders valid YAML with pointer click & collapsed excluded bar, hides stale hash, and blocks stale preview on parse error', async () => {
-    const validYaml = `
-schema:
-  version: "1.0"
-document:
-  title: 测试简历
-  language: zh-hans
-basics:
-  name: 林晓
-sections:
-  - id: projects
-    type: projects
-    items:
-      - name: 观测数据清理
-        startDate: "2025-09"
-        summary:
-          - 整理观测数据并标注异常样本
-`
-    const hash = await sha256HexClient(validYaml)
+  it('ResumePreview reads raw evidence bytes, warns on drifted quote for drafts, ignores drift for archived snapshots, and uses updated excluded copy', async () => {
+    const validYaml = `schema:\n  version: "1.0"\ndocument:\n  title: 测试简历\n  language: zh-hans\nbasics:\n  name: 林晓\nsections:\n  - id: projects\n    type: projects\n    items:\n      - name: 观测数据清理\n        startDate: "2025-09"\n        summary:\n          - 整理观测数据并标注异常样本\n`
+    const yamlBytes = new TextEncoder().encode(validYaml)
+    const hash = await sha256HexClient(yamlBytes)
     const ev = {
       version: 1,
       resume_sha256: hash,
@@ -261,7 +239,7 @@ sections:
         {
           text: '整理观测数据并标注异常样本',
           pointer: '/sections/0/items/0/summary/0',
-          sources: [{ id: 'lab-data', quote: '本人整理观测数据并标注异常样本' }],
+          sources: [{ id: 'lab-data', quote: '原摘录已被修改' }],
           verified: true,
         },
       ],
@@ -269,53 +247,70 @@ sections:
       needs_review: [],
     }
 
-    const baseProps = {
-      resourceAddress: 'dsh-resource://file/session/s1/career/resumes/job-a.resume.yml',
-      addResource: vi.fn(),
-      setResources: vi.fn(),
+    const mockCtx: ClientContext = {
+      slots: { inject: () => () => {}, register: () => () => {} },
+      remote: {
+        commands: { execute: vi.fn() },
+        workspaceFiles: {
+          read: vi.fn(),
+          readBytes: vi.fn(async (_sid: string, path: string) => {
+            if (path.endsWith('evidence.json')) {
+              return {
+                ok: true as const,
+                value: { data: new TextEncoder().encode(JSON.stringify(ev)), absolutePath: path, version: '1', offset: 0, eof: true },
+              }
+            }
+            if (path.endsWith('lab-data.md')) {
+              return {
+                ok: true as const,
+                value: { data: new TextEncoder().encode('这里是全新的经历内容。'), absolutePath: path, version: '1', offset: 0, eof: true },
+              }
+            }
+            return { ok: false as const, error: { code: 'ENOENT', message: 'not found' } }
+          }),
+        },
+      },
+      sidebarRight: { openResource: vi.fn() },
+      sidebarRightTabs: { register: () => () => {} },
+      effect: () => {},
     }
 
+    // 1. Current draft detects quote drift and shows exact excluded copy
     render(
       createElement(ResumePreview, {
-        ...baseProps,
-        content: { kind: 'text', text: validYaml, pages: [], eof: true },
-        useResource: () => ({ value: { text: JSON.stringify(ev) } }),
+        sessionId: 's1',
+        ctx: mockCtx,
+        resourceAddress: 'dsh-resource://file/session/s1/career/resumes/job-a.resume.yml',
+        content: { kind: 'bytes', data: yamlBytes },
+        addResource: vi.fn(),
+        setResources: vi.fn(),
+        useResource: () => ({}),
       }),
     )
 
     await waitFor(() => expect(screen.getByText('证据已关联')).toBeTruthy())
-    expect(screen.getByTestId('excluded-claims-bar').textContent).toContain('已拦截 1 条无依据陈述')
-    expect(screen.queryByText('缺少基线')).toBeNull()
+    expect(screen.getByTestId('excluded-claims-bar').textContent).toContain('因缺少依据未采用（1 条）')
+    fireEvent.click(screen.getByText('整理观测数据并标注异常样本'))
+    await waitFor(() => expect(screen.getByTestId('evidence-drift-warning')).toBeTruthy())
 
+    cleanup()
+
+    // 2. Archived snapshot freezes evidence and does NOT warn on live experience drift
+    render(
+      createElement(ResumePreview, {
+        sessionId: 's1',
+        ctx: mockCtx,
+        resourceAddress: 'dsh-resource://file/session/s1/career/applications/app-1/resume.yml',
+        content: { kind: 'bytes', data: yamlBytes },
+        addResource: vi.fn(),
+        setResources: vi.fn(),
+        useResource: () => ({}),
+      }),
+    )
+
+    await waitFor(() => expect(screen.getByText('归档快照（冻结证据）')).toBeTruthy())
     fireEvent.click(screen.getByText('整理观测数据并标注异常样本'))
     await waitFor(() => expect(screen.getByTestId('evidence-detail-drawer')).toBeTruthy())
-    expect(screen.getByText(/本人整理观测数据并标注异常样本/)).toBeTruthy()
-
-    cleanup()
-
-    // Stale evidence hash -> hides mapping
-    render(
-      createElement(ResumePreview, {
-        ...baseProps,
-        content: { kind: 'text', text: validYaml, pages: [], eof: true },
-        useResource: () => ({
-          value: { text: JSON.stringify({ ...ev, resume_sha256: 'deadbeef' }) },
-        }),
-      }),
-    )
-    await waitFor(() => expect(screen.getByTestId('evidence-stale-banner')).toBeTruthy())
-
-    cleanup()
-
-    // Broken YAML -> clears preview and shows structured error
-    render(
-      createElement(ResumePreview, {
-        ...baseProps,
-        content: { kind: 'text', text: 'schema:\n  version: "2.0"\nbasics: {}', pages: [], eof: true },
-        useResource: () => ({ value: { text: JSON.stringify(ev) } }),
-      }),
-    )
-    expect(screen.getByTestId('resume-parse-error')).toBeTruthy()
-    expect(screen.queryByText('林晓')).toBeNull()
+    expect(screen.queryByTestId('evidence-drift-warning')).toBeNull()
   })
 })

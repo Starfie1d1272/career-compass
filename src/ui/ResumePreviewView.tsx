@@ -6,27 +6,40 @@ import {
   ResumeRenderer,
   type EvidenceStatus,
 } from '../resume/index.ts'
-import type { EvidenceFile } from '../host/evidence.ts'
-import type { DocumentPreviewProps } from '../types/dsh.ts'
+import type { EvidenceFile } from '../core/evidence.ts'
+import type { CareerUiAdapter } from './adapter.ts'
 import { sha256HexClient } from './sha256.ts'
 
-export const RESUME_PREVIEW_ID = 'dsh-career/resume-preview'
+export interface ResumePreviewViewProps {
+  readonly resumeRelPath: string
+  readonly rawBytes: Uint8Array | null
+  readonly adapter: CareerUiAdapter
+}
+
+export function isArchivedResumePath(pathOrAddress: string): boolean {
+  return /\/applications\/[^/]+\/resume\.ya?ml$/i.test(pathOrAddress.replaceAll('\\', '/'))
+}
 
 /**
- * Derive sibling evidence resource address from a `.resume.yml` or archived `resume.yml` address.
+ * Derive sibling evidence relative path from a workspace `.resume.yml` or archived `resume.yml` path.
  */
-export function deriveEvidenceResourceAddress(resourceAddress: string): string | null {
-  if (resourceAddress.endsWith('.resume.yml')) {
-    return `${resourceAddress.slice(0, -'.resume.yml'.length)}.evidence.json`
+export function deriveEvidenceRelPath(resumePath: string): string | null {
+  const normalized = resumePath.replaceAll('\\', '/')
+  if (normalized.endsWith('.resume.yml')) {
+    return `${normalized.slice(0, -'.resume.yml'.length)}.evidence.json`
   }
-  if (resourceAddress.endsWith('.resume.yaml')) {
-    return `${resourceAddress.slice(0, -'.resume.yaml'.length)}.evidence.json`
+  if (normalized.endsWith('.resume.yaml')) {
+    return `${normalized.slice(0, -'.resume.yaml'.length)}.evidence.json`
   }
-  if (resourceAddress.endsWith('/resume.yml') || resourceAddress.endsWith('/resume.yaml')) {
-    const slash = resourceAddress.lastIndexOf('/')
-    return `${resourceAddress.slice(0, slash)}/evidence.json`
+  if (normalized.endsWith('/resume.yml') || normalized.endsWith('/resume.yaml')) {
+    const slash = normalized.lastIndexOf('/')
+    return `${normalized.slice(0, slash)}/evidence.json`
   }
   return null
+}
+
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
 }
 
 function triggerIsolatedPrint(html: string): boolean {
@@ -71,50 +84,67 @@ function downloadHtmlFile(html: string, filename: string): void {
   URL.revokeObjectURL(url)
 }
 
-export function ResumePreview({
-  content,
-  resourceAddress,
-  addResource,
-  useResource,
-}: DocumentPreviewProps): ReactNode {
-  const evidenceAddress = useMemo(
-    () => deriveEvidenceResourceAddress(resourceAddress),
-    [resourceAddress],
-  )
-
-  useEffect(() => {
-    if (evidenceAddress) {
-      addResource(evidenceAddress)
-    }
-  }, [addResource, evidenceAddress])
-
-  const evidenceResource = useResource(evidenceAddress ?? '')
-  const rawYaml = content.kind === 'text' ? content.text : ''
+export function ResumePreviewView({
+  resumeRelPath,
+  rawBytes,
+  adapter,
+}: ResumePreviewViewProps): ReactNode {
+  const isArchived = useMemo(() => isArchivedResumePath(resumeRelPath), [resumeRelPath])
+  const evidenceRelPath = useMemo(() => deriveEvidenceRelPath(resumeRelPath), [resumeRelPath])
 
   const [yamlHash, setYamlHash] = useState<string | null>(null)
+  const [evidenceRaw, setEvidenceRaw] = useState<string | null>(null)
+  const [expCache, setExpCache] = useState<Record<string, string | null>>({})
   const [activePointer, setActivePointer] = useState<string | null>(null)
   const [activeText, setActiveText] = useState<string>('')
   const [excludedOpen, setExcludedOpen] = useState(false)
   const [printNotice, setPrintNotice] = useState<string | null>(null)
 
+  const rawYaml = useMemo(() => {
+    if (!rawBytes) return ''
+    return new TextDecoder('utf-8').decode(rawBytes)
+  }, [rawBytes])
+
   useEffect(() => {
     let cancelled = false
-    if (!rawYaml) {
+    if (!rawBytes || rawBytes.byteLength === 0) {
       setYamlHash(null)
       return
     }
-    void sha256HexClient(rawYaml).then((hex) => {
+    void sha256HexClient(rawBytes).then((hex) => {
       if (!cancelled) setYamlHash(hex)
     })
     return () => {
       cancelled = true
     }
-  }, [rawYaml])
+  }, [rawBytes])
+
+  useEffect(() => {
+    if (!evidenceRelPath) {
+      setEvidenceRaw(null)
+      return
+    }
+    let cancelled = false
+    const loadEvidence = async () => {
+      const bytes = await adapter.readBytes(evidenceRelPath)
+      if (!cancelled) {
+        setEvidenceRaw(bytes ? new TextDecoder('utf-8').decode(bytes) : null)
+      }
+    }
+    void loadEvidence()
+    const dispose = adapter.watchPath(evidenceRelPath, () => {
+      void loadEvidence()
+    })
+    return () => {
+      cancelled = true
+      dispose()
+    }
+  }, [adapter, evidenceRelPath])
 
   const parsed = useMemo(() => {
-    if (content.kind !== 'text') return null
+    if (!rawBytes) return null
     return parseResumeYaml(rawYaml)
-  }, [content.kind, rawYaml])
+  }, [rawBytes, rawYaml])
 
   const model = useMemo(() => {
     if (!parsed || !parsed.ok) return null
@@ -122,12 +152,11 @@ export function ResumePreview({
   }, [parsed])
 
   const evidenceState = useMemo(() => {
-    const rawText = evidenceResource?.value?.text
-    if (!rawText) {
+    if (!evidenceRaw) {
       return { status: 'absent' as const, file: null as EvidenceFile | null }
     }
     try {
-      const file = JSON.parse(rawText) as EvidenceFile
+      const file = JSON.parse(evidenceRaw) as EvidenceFile
       if (!file || typeof file !== 'object' || !file.resume_sha256) {
         return { status: 'invalid' as const, file: null }
       }
@@ -138,29 +167,86 @@ export function ResumePreview({
     } catch {
       return { status: 'invalid' as const, file: null }
     }
-  }, [evidenceResource?.value?.text, yamlHash])
+  }, [evidenceRaw, yamlHash])
 
-  const pointerStatus = useMemo(() => {
-    const map = new Map<string, EvidenceStatus>()
-    if (evidenceState.status !== 'valid' || !evidenceState.file) return map
+  // P0 #3: For current drafts (non-archived), re-check whether referenced experience quotes still match
+  useEffect(() => {
+    if (isArchived || evidenceState.status !== 'valid' || !evidenceState.file) return
+    const sourceIds = new Set<string>()
     for (const claim of evidenceState.file.claims ?? []) {
-      if (claim.pointer) {
-        map.set(claim.pointer, claim.verified ? 'verified' : 'needs_review')
+      for (const src of claim.sources ?? []) {
+        if (src.id) sourceIds.add(src.id)
       }
     }
-    return map
-  }, [evidenceState])
+    const missingIds = [...sourceIds].filter((id) => !(id in expCache))
+    if (missingIds.length === 0) return
+
+    let cancelled = false
+    void Promise.all(
+      missingIds.map(async (id) => {
+        const text = await adapter.readText(`career/experiences/${id}.md`)
+        return [id, text] as const
+      }),
+    ).then((entries) => {
+      if (cancelled) return
+      setExpCache((prev) => {
+        const next = { ...prev }
+        for (const [id, text] of entries) next[id] = text
+        return next
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [adapter, evidenceState, expCache, isArchived])
+
+  const { pointerStatus, driftedPointers } = useMemo(() => {
+    const map = new Map<string, EvidenceStatus>()
+    const drifted = new Map<string, string>()
+    if (evidenceState.status !== 'valid' || !evidenceState.file) {
+      return { pointerStatus: map, driftedPointers: drifted }
+    }
+    for (const claim of evidenceState.file.claims ?? []) {
+      if (!claim.pointer) continue
+      const sources = Array.isArray(claim.sources) ? claim.sources : []
+      if (!claim.verified || sources.length === 0 || sources.some((s) => !(s.quote ?? '').trim())) {
+        map.set(claim.pointer, 'needs_review')
+        continue
+      }
+      if (!isArchived) {
+        let driftReason: string | null = null
+        for (const src of sources) {
+          if (!(src.id in expCache)) continue
+          const expText = expCache[src.id]
+          if (expText === null) {
+            driftReason = `经历源文件 experiences/${src.id}.md 已缺失，请重新核验。`
+            break
+          }
+          if (!normalizeWhitespace(expText).includes(normalizeWhitespace(src.quote))) {
+            driftReason = `原经历摘录已变化（experiences/${src.id}.md），请重新核验。`
+            break
+          }
+        }
+        if (driftReason) {
+          map.set(claim.pointer, 'needs_review')
+          drifted.set(claim.pointer, driftReason)
+          continue
+        }
+      }
+      map.set(claim.pointer, 'verified')
+    }
+    return { pointerStatus: map, driftedPointers: drifted }
+  }, [evidenceState, expCache, isArchived])
 
   const selectedClaim = useMemo(() => {
     if (!activePointer || evidenceState.status !== 'valid' || !evidenceState.file) return null
     return evidenceState.file.claims.find((c) => c.pointer === activePointer) ?? null
   }, [activePointer, evidenceState])
 
-  if (content.kind !== 'text') {
-    return <div className="dsh-career-root dsh-career-muted">等待读取简历 YAML 文本…</div>
+  if (!rawBytes) {
+    return <div className="dsh-career-root dsh-career-muted">等待读取简历 YAML 字节…</div>
   }
 
-  // Contract §3.3: On error, NEVER show stale preview as current
   if (!parsed || !parsed.ok || !model) {
     return (
       <div className="dsh-career-root dsh-career-error-panel" data-testid="resume-parse-error">
@@ -180,11 +266,12 @@ export function ResumePreview({
   }
 
   const excludedItems = evidenceState.status === 'valid' ? (evidenceState.file?.excluded ?? []) : []
+  const driftMessage = activePointer ? driftedPointers.get(activePointer) : undefined
 
   const handlePrint = () => {
     const html = buildStandalonePrintHtml(model)
     const ok = triggerIsolatedPrint(html)
-    setPrintNotice(ok ? '已调起隔离打印视图（不含宿主界面与证据标记）。' : '无法调起打印，请使用“导出打印 HTML”。')
+    setPrintNotice(ok ? '已调起隔离打印视图（不含宿主界面与证据标记）。' : '无法调起打印，请使用“导出 HTML”。')
   }
 
   const handleExportHtml = () => {
@@ -199,6 +286,7 @@ export function ResumePreview({
       <div className="dsh-career-toolbar">
         <div className="dsh-career-toolbar-left">
           <span className="dsh-career-title">{model.documentTitle || model.header.name}</span>
+          {isArchived && <span className="dsh-career-badge-archived">归档快照（冻结证据）</span>}
           {evidenceState.status === 'valid' && (
             <span className="dsh-career-badge-ok">证据已关联</span>
           )}
@@ -210,10 +298,10 @@ export function ResumePreview({
         </div>
         <div className="dsh-career-toolbar-right">
           <button type="button" className="dsh-career-btn dsh-career-btn-primary" onClick={handlePrint}>
-            打印 / 保存 PDF
+            保存 PDF
           </button>
           <button type="button" className="dsh-career-btn" onClick={handleExportHtml}>
-            导出打印 HTML
+            导出 HTML
           </button>
         </div>
       </div>
@@ -228,7 +316,7 @@ export function ResumePreview({
             onClick={() => setExcludedOpen((v) => !v)}
             aria-expanded={excludedOpen}
           >
-            <span>{excludedOpen ? '▾' : '▸'} 已拦截 {excludedItems.length} 条无依据陈述（未写入正文）</span>
+            <span>{excludedOpen ? '▾' : '▸'} 因缺少依据未采用（{excludedItems.length} 条）</span>
           </button>
           {excludedOpen && (
             <ul className="dsh-career-excluded-list">
@@ -258,10 +346,15 @@ export function ResumePreview({
               {selectedClaim.sources.map((src, i) => (
                 <div key={i} className="dsh-career-quote">
                   <div className="dsh-career-meta">来源：experiences/{src.id}.md</div>
-                  <blockquote>“{src.quote}”</blockquote>
+                  <blockquote>{src.quote ? `“${src.quote}”` : '（摘录为空）'}</blockquote>
                 </div>
               ))}
-              {!selectedClaim.verified && selectedClaim.issue && (
+              {driftMessage && (
+                <div className="dsh-career-reminder" data-testid="evidence-drift-warning">
+                  待复核：{driftMessage}
+                </div>
+              )}
+              {!selectedClaim.verified && selectedClaim.issue && !driftMessage && (
                 <div className="dsh-career-reminder">待核对：{selectedClaim.issue}</div>
               )}
             </div>

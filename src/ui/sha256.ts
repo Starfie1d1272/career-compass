@@ -1,11 +1,13 @@
 /**
- * Browser/jsdom-safe SHA-256 hex digest using Web Crypto with a pure-JS fallback
- * for non-secure or older runtime contexts.
+ * Browser/jsdom-safe SHA-256 hex digest accepting raw `Uint8Array` bytes or UTF-8 strings.
+ * Passing raw file bytes ensures byte-for-byte parity with Node `createHash('sha256')`.
  */
-export async function sha256HexClient(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text)
+export async function sha256HexClient(input: Uint8Array | string): Promise<string> {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input
   if (typeof globalThis.crypto?.subtle?.digest === 'function') {
-    const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+    const view = new Uint8Array(bytes.byteLength)
+    view.set(bytes)
+    const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', view)
     return Array.from(new Uint8Array(hashBuffer))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('')

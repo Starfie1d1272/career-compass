@@ -1,26 +1,36 @@
 {
-  "name": "dsh-career",
-  "version": "0.1.0",
-  "description": "DSH Desktop plugin for career exploration, campus recruitment tracking, evidence-linked resume preview, and interview preparation.",
+  "name": "career-compass",
+  "version": "0.2.0",
+  "description": "Cross-agent career exploration, campus recruitment tracking, and evidence-linked resume workbench (Agent Skill + stdio MCP + local browser UI + DSH Desktop native plugin).",
   "type": "module",
   "license": "MIT",
   "author": "Starfie1d1272",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Starfie1d1272/dsh-career.git"
+    "url": "git+https://github.com/Starfie1d1272/career-compass.git"
   },
-  "homepage": "https://github.com/Starfie1d1272/dsh-career#readme",
+  "homepage": "https://github.com/Starfie1d1272/career-compass#readme",
   "bugs": {
-    "url": "https://github.com/Starfie1d1272/dsh-career/issues"
+    "url": "https://github.com/Starfie1d1272/career-compass/issues"
   },
   "keywords": [
-    "dsh",
-    "dsh-plugin",
-    "deepseek-harness",
     "career",
     "campus-recruitment",
-    "resume"
+    "resume",
+    "agent-skill",
+    "mcp",
+    "model-context-protocol",
+    "browser-workbench",
+    "codex",
+    "antigravity",
+    "claude-code",
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness"
   ],
+  "bin": {
+    "career-compass": "./lib/cli.js"
+  },
   "main": "lib/index.js",
   "types": "lib/types/host/index.d.ts",
   "exports": {
@@ -32,17 +42,23 @@
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"
     },
+    "./client.css": "./lib/client.css",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "lib/index.js",
     "lib/client.js",
+    "lib/client.css",
+    "lib/cli.js",
+    "lib/web-app.js",
     "lib/**/*.d.ts",
     "lib/**/*.js.map",
     "cordis.patch.yml",
     "skills/career/**",
     "examples/**",
+    "docs/DEVELOPMENT.md",
+    "src/resume/LICENSE.career-bank",
     "README.md",
     "LICENSE",
     "NOTICE"
@@ -72,7 +88,7 @@
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test": "vitest run",
-    "prepare": "node scripts/build.mjs"
+    "prepublishOnly": "node scripts/build.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.0"

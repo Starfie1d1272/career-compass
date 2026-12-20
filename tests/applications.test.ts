@@ -2,14 +2,14 @@ import { mkdtemp, readdir, readFile, rm, writeFile, mkdir } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { recordApplication } from '../src/host/applications.ts'
-import { readJobs, updateJobStatus, upsertJob } from '../src/host/jobs.ts'
+import { listJobApplications, recordApplication } from '../src/core/applications.ts'
+import { readJobs, updateJobStatus, upsertJob } from '../src/core/jobs.ts'
 
-describe('applications archival & idempotency', () => {
+describe('applications archival, supplements, and idempotency', () => {
   let root: string
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'dsh-career-app-'))
+    root = await mkdtemp(join(tmpdir(), 'career-compass-app-'))
   })
 
   afterEach(async () => {
@@ -43,7 +43,54 @@ describe('applications archival & idempotency', () => {
     expect(outcome).toContain('- pdf_attached: false')
   })
 
-  it('recovers from crash between snapshot move and CSV update without creating duplicate application or downgrading interview', async () => {
+  it('supports same-application PDF supplement and idempotent feedback append', async () => {
+    const created = await upsertJob(root, {
+      company: '极光科技',
+      batch: '2027秋招',
+      role: '研发工程师',
+    })
+    if (created.status !== 'created') throw new Error('expected created')
+    const key = created.job.job_key
+
+    const first = await recordApplication(root, { job_key: key })
+    expect(first.status).toBe('created')
+    expect(first.pdf_frozen).toBe(false)
+
+    // Stage a PDF inside the workspace and supplement the existing application
+    const pdfRel = 'career/resumes/submitted.pdf'
+    await mkdir(join(root, 'career', 'resumes'), { recursive: true })
+    await writeFile(join(root, pdfRel), Buffer.from('%PDF-1.4 fake pdf bytes'))
+
+    const sup1 = await recordApplication(root, {
+      job_key: key,
+      pdf_path: pdfRel,
+      note: '已收到系统投递回执',
+    })
+    expect(sup1.status).toBe('reused')
+    expect(sup1.application_id).toBe(first.application_id)
+    expect(sup1.pdf_frozen).toBe(true)
+    expect(sup1.pdf_updated).toBe(true)
+    expect(sup1.note_appended).toBe(true)
+    expect(sup1.material_source).toBe('actual_submission')
+
+    // Repeat the same note: must be idempotent (not duplicated)
+    const sup2 = await recordApplication(root, {
+      job_key: key,
+      note: '已收到系统投递回执',
+    })
+    expect(sup2.note_appended).toBe(false)
+
+    const outcome = await readFile(join(first.application_dir, 'outcome.md'), 'utf8')
+    expect(outcome).toContain('- pdf_attached: true')
+    expect(outcome).toContain('- material_source: 实际提交件')
+    expect(outcome.match(/已收到系统投递回执/g)).toHaveLength(1)
+
+    const apps = await listJobApplications(root, key)
+    expect(apps).toHaveLength(1)
+    expect(apps[0].has_pdf).toBe(true)
+  })
+
+  it('recovers from crash between snapshot move and CSV update without duplicate or interview downgrade', async () => {
     const created = await upsertJob(root, {
       company: '云杉工具',
       batch: '2027秋招',
@@ -54,7 +101,6 @@ describe('applications archival & idempotency', () => {
     if (created.status !== 'created') return
     const key = created.job.job_key
 
-    // First attempt moves snapshot dir atomically, then crashes before index update
     await expect(
       recordApplication(
         root,
@@ -67,16 +113,13 @@ describe('applications archival & idempotency', () => {
       ),
     ).rejects.toThrow('simulated crash before CSV update')
 
-    // Confirm index was not updated yet
     expect((await readJobs(root))[0].stage).toBe('exploring')
 
-    // Retry reuses existing snapshot directory and repairs CSV index
     const retry = await recordApplication(root, { job_key: key })
     expect(retry.status).toBe('reused')
     expect(retry.job_stage).toBe('applied')
     expect((await readJobs(root))[0].stage).toBe('applied')
 
-    // Advance to interview, then trigger duplicate mark-applied: must NOT downgrade stage
     await updateJobStatus(root, { job_key: key, stage: 'interview' })
     const dup = await recordApplication(root, { job_key: key })
     expect(dup.status).toBe('reused')
@@ -88,21 +131,50 @@ describe('applications archival & idempotency', () => {
     expect(dirs.filter((d) => !d.startsWith('.tmp-'))).toHaveLength(1)
   })
 
-  it('creates a new application_id only when reapply=true', async () => {
+  it('creates a new application_id on reapply=true and retries idempotently when application_id is given', async () => {
     const created = await upsertJob(root, {
       company: '北辰实验室',
       batch: '2027秋招',
       role: '研发工程师',
     })
-    expect(created.status).toBe('created')
-    if (created.status !== 'created') return
+    if (created.status !== 'created') throw new Error('expected created')
     const key = created.job.job_key
 
     const first = await recordApplication(root, { job_key: key })
-    const second = await recordApplication(root, { job_key: key, reapply: true })
+    const second = await recordApplication(root, {
+      job_key: key,
+      reapply: true,
+      application_id: 'app-reapply-retry-1',
+    })
+    const secondRetry = await recordApplication(root, {
+      job_key: key,
+      reapply: true,
+      application_id: 'app-reapply-retry-1',
+    })
 
     expect(first.status).toBe('created')
     expect(second.status).toBe('created')
-    expect(second.application_id).not.toBe(first.application_id)
+    expect(second.application_id).toBe('app-reapply-retry-1')
+    expect(secondRetry.status).toBe('reused')
+    expect(secondRetry.application_id).toBe('app-reapply-retry-1')
+  })
+
+  it('auto-archives when upsertJob is called with stage=applied', async () => {
+    const created = await upsertJob(root, {
+      company: '深空算力',
+      batch: '2027秋招',
+      role: '平台工程师',
+      stage: 'applied',
+      applied_at: '2026-12-10',
+      receipt_note: '官网直投完成',
+    })
+    expect(created.status).toBe('created')
+    if (created.status !== 'created') return
+    expect(created.application_id).toBeTruthy()
+
+    const apps = await listJobApplications(root, created.job.job_key)
+    expect(apps).toHaveLength(1)
+    expect(apps[0].applied_at).toBe('2026-12-10')
+    expect(apps[0].latest_note).toContain('官网直投完成')
   })
 })

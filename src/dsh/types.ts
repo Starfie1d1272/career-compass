@@ -131,7 +131,7 @@ export interface HostContext {
   readonly effect?: (cb: () => void | Disposer, label?: string) => void
 }
 
-// ── Client Contract Types (aligned with deepseek-harness@9e7a095561) ────────
+// ── Client Contract Types (aligned with deepseek-harness real types) ────────
 
 export type SessionId = string
 
@@ -147,18 +147,49 @@ export interface RemoteCommands {
   ) => Promise<RemoteResult<{ readonly commandId?: string; readonly result: CommandResult } | undefined>>
 }
 
-export interface RemoteSession {
-  readonly prompt: (request: {
-    readonly sessionId: SessionId
-    readonly content: readonly { readonly type: 'text'; readonly text: string }[]
-  }) => Promise<RemoteResult<unknown>>
+/** Aligned with `packages/api/session-controller/src/types.ts` SessionPromptRequest. */
+export interface SessionPromptRequest {
+  readonly requestId: string
+  readonly sessionId: SessionId
+  readonly mode: 'queue' | 'steer'
+  readonly content: readonly { readonly type: 'text'; readonly text: string }[]
+  readonly clientTimeZone?: string
 }
 
-export interface WorkspaceFileText {
+export interface RemoteSession {
+  readonly prompt: (request: SessionPromptRequest) => Promise<RemoteResult<{ readonly accepted: true } | unknown>>
+}
+
+/** Aligned with `packages/api/workspace-files/src/types.ts`. */
+export interface WorkspaceFileStat {
+  readonly absolutePath: string
+  readonly version: string
+  readonly bytes?: number
+}
+
+export interface WorkspaceFileText extends WorkspaceFileStat {
+  readonly offset: number
   readonly text: string
-  readonly eof?: boolean
-  readonly version?: string
-  readonly absolutePath?: string
+  readonly lines: number
+  readonly eof: boolean
+}
+
+export interface WorkspaceFileBytes extends WorkspaceFileStat {
+  readonly offset: number
+  readonly data: Uint8Array
+  readonly eof: boolean
+}
+
+export interface WorkspaceDirectoryEntry {
+  readonly name: string
+  readonly type: 'file' | 'directory' | 'other'
+  readonly size?: number
+}
+
+export interface WorkspaceDirectoryListing {
+  readonly path: string
+  readonly entries: readonly WorkspaceDirectoryEntry[]
+  readonly truncated: boolean
 }
 
 export interface RemoteWorkspaceFiles {
@@ -171,32 +202,49 @@ export interface RemoteWorkspaceFiles {
   readonly readBytes?: (
     sessionId: SessionId,
     path: string,
-    opts?: Record<string, unknown>,
+    opts?: { readonly range?: { readonly offset?: number; readonly length?: number }; readonly baseFile?: string },
     signal?: AbortSignal,
-  ) => Promise<RemoteResult<{ readonly data: Uint8Array }>>
+  ) => Promise<RemoteResult<WorkspaceFileBytes>>
+  readonly list?: (
+    sessionId: SessionId,
+    path: string,
+    signal?: AbortSignal,
+  ) => Promise<RemoteResult<WorkspaceDirectoryListing>>
 }
 
-export interface ResourceSnapshot<T = { readonly absolutePath?: string; readonly version?: string }> {
+/** Aligned with `packages/client/resources/src/client/contract.ts`. */
+export interface ResourceSnapshot<T = WorkspaceFileStat> {
+  readonly status?: 'none' | 'loading' | 'live' | 'failed'
   readonly value?: T
-  readonly error?: unknown
+  readonly failure?: unknown
 }
 
-export interface ResourceHandle<T = { readonly absolutePath?: string; readonly version?: string }> {
-  readonly getSnapshot: () => ResourceSnapshot<T>
+export interface ObservableSnapshot<T> {
+  readonly getSnapshot: () => T
   readonly subscribe: (listener: () => void) => Disposer
 }
 
 export interface ResourcesService {
-  readonly observe?: (address: string) => ResourceHandle
+  readonly source?: (address: string) => ObservableSnapshot<ResourceSnapshot>
+  readonly pin?: (address: string, signal: AbortSignal) => void
+}
+
+/** Aligned with `packages/client/ui-sidebar-right/src/client/tab-registry.ts`. */
+export interface SidebarRightGuideEntry {
+  readonly id: string
+  readonly order: number
+  readonly title: () => string
+  readonly description?: () => string
 }
 
 export interface SidebarRightTabDefinition {
   readonly id: string
   readonly kind: string
-  readonly priority?: 'builtin' | 'extension'
+  readonly priority?: 'builtin' | 'extension' | 'fallback'
   readonly patterns?: readonly string[]
   readonly canOpen?: (address: string) => boolean
-  readonly title: () => string
+  readonly title: (address: string) => string
+  readonly guide?: readonly SidebarRightGuideEntry[]
 }
 
 export interface DocumentPreviewDefinition {
@@ -232,11 +280,7 @@ export interface DocumentPreviewProps {
   readonly wrap?: boolean
   readonly addResource: (address: string) => void
   readonly setResources: (addresses: readonly string[]) => void
-  readonly useResource: <K extends string = string>(address: string) => ResourceSnapshot<{
-    readonly absolutePath?: string
-    readonly version?: string
-    readonly text?: string
-  }>
+  readonly useResource: <K extends string = string>(address: string) => ResourceSnapshot<WorkspaceFileStat>
 }
 
 export interface ClientContext {

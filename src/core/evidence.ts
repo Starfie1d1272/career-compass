@@ -1,8 +1,16 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { enumerateVisibleBullets, parseResumeYaml } from '../resume/index.ts'
-import { atomicWriteFile, careerPaths, ensureCareerWorkspace, exists, withWorkspaceLock } from './io.ts'
+import {
+  atomicWriteFile,
+  careerPaths,
+  ensureCareerWorkspace,
+  exists,
+  resolveWithinWorkspace,
+  stripUndefinedDeep,
+  withWorkspaceLock,
+} from './io.ts'
 
 export interface EvidenceSourceInput {
   readonly id: string
@@ -31,9 +39,17 @@ export interface ResolvedEvidenceClaim {
   readonly issue?: string
 }
 
+export type EvidenceNeedsReviewReason =
+  | 'not_found'
+  | 'ambiguous'
+  | 'missing_source'
+  | 'empty_quote'
+  | 'missing_source_file'
+  | 'quote_not_found'
+
 export interface EvidenceNeedsReviewItem {
   readonly text: string
-  readonly reason: 'not_found' | 'ambiguous' | 'missing_source_file' | 'quote_not_found'
+  readonly reason: EvidenceNeedsReviewReason
   readonly candidates?: readonly string[]
   readonly detail: string
 }
@@ -51,7 +67,7 @@ export function sha256Hex(data: Buffer | Uint8Array | string): string {
   return createHash('sha256').update(data).digest('hex')
 }
 
-function normalizeWhitespace(text: string): string {
+export function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
@@ -87,10 +103,10 @@ export type ValidateResumeResult =
   }
 
 /**
- * Contract §4.3:
  * Read the saved YAML bytes once, compute `resume_sha256`, validate schema,
  * locate visible bullets by raw JSON Pointer (shared with compiler), check
- * source quotes in `career/experiences/<id>.md`, and atomically write sibling `.evidence.json`.
+ * non-empty source quotes in `career/experiences/<id>.md`, and atomically
+ * write sibling `.evidence.json`. Returns pure JSON with no `undefined` keys.
  */
 export async function validateResumeAndWriteEvidence(
   workspaceRoot: string,
@@ -99,15 +115,15 @@ export async function validateResumeAndWriteEvidence(
   return withWorkspaceLock(workspaceRoot, async () => {
     const paths = await ensureCareerWorkspace(workspaceRoot)
     const resumePath = input.resume_path
-      ? resolve(workspaceRoot, input.resume_path)
-      : join(paths.resumesDir, `${input.job_key}.resume.yml`)
+      ? resolveWithinWorkspace(workspaceRoot, input.resume_path)
+      : resolveWithinWorkspace(workspaceRoot, join('career', 'resumes', `${input.job_key}.resume.yml`))
 
     if (!(await exists(resumePath))) {
-      return {
-        ok: false,
+      return stripUndefinedDeep({
+        ok: false as const,
         resume_path: resumePath,
         issues: [{ path: '/', message: `未找到简历文件：${resumePath}` }],
-      }
+      })
     }
 
     // Read raw bytes once so sha256 matches the exact bytes parsed
@@ -117,7 +133,7 @@ export async function validateResumeAndWriteEvidence(
 
     const parsed = parseResumeYaml(rawYaml)
     if (!parsed.ok) {
-      return { ok: false, resume_path: resumePath, issues: parsed.issues }
+      return stripUndefinedDeep({ ok: false as const, resume_path: resumePath, issues: parsed.issues })
     }
 
     const visibleBullets = enumerateVisibleBullets(parsed.document)
@@ -127,7 +143,13 @@ export async function validateResumeAndWriteEvidence(
 
     const readExperience = async (id: string): Promise<string | null> => {
       if (experienceCache.has(id)) return experienceCache.get(id) ?? null
-      const expPath = join(careerPaths(workspaceRoot).experiencesDir, `${id}.md`)
+      let expPath: string
+      try {
+        expPath = resolveWithinWorkspace(careerPaths(workspaceRoot).experiencesDir, `${id}.md`)
+      } catch {
+        experienceCache.set(id, null)
+        return null
+      }
       if (!(await exists(expPath))) {
         experienceCache.set(id, null)
         return null
@@ -174,61 +196,83 @@ export async function validateResumeAndWriteEvidence(
         pointer = matches[0].pointer
       }
 
-      // Check source quotes in experiences/<id>.md
-      for (const src of claim.sources) {
-        const expText = await readExperience(src.id)
-        if (expText === null) {
-          verified = false
-          const detail = `未找到经历源文件 experiences/${src.id}.md。`
-          issue = issue ?? detail
-          needsReview.push({
-            text: targetText,
-            reason: 'missing_source_file',
-            detail,
-          })
-        } else if (
-          src.quote.trim() &&
-          !normalizeWhitespace(expText).includes(normalizeWhitespace(src.quote))
-        ) {
-          verified = false
-          const detail = `在 experiences/${src.id}.md 中未找到摘录：“${src.quote}”。`
-          issue = issue ?? detail
-          needsReview.push({
-            text: targetText,
-            reason: 'quote_not_found',
-            detail,
-          })
+      // P0 #3: Empty sources never count as verified
+      const sources = Array.isArray(claim.sources) ? claim.sources : []
+      if (sources.length === 0) {
+        verified = false
+        const detail = '未提供经历来源，归为待核对。'
+        issue = issue ?? detail
+        needsReview.push({
+          text: targetText,
+          reason: 'missing_source',
+          detail,
+        })
+      } else {
+        for (const src of sources) {
+          const trimmedQuote = (src.quote ?? '').trim()
+          if (!trimmedQuote) {
+            verified = false
+            const detail = `来源 experiences/${src.id}.md 的摘录为空，无法核验出处。`
+            issue = issue ?? detail
+            needsReview.push({
+              text: targetText,
+              reason: 'empty_quote',
+              detail,
+            })
+            continue
+          }
+          const expText = await readExperience(src.id)
+          if (expText === null) {
+            verified = false
+            const detail = `未找到经历源文件 experiences/${src.id}.md。`
+            issue = issue ?? detail
+            needsReview.push({
+              text: targetText,
+              reason: 'missing_source_file',
+              detail,
+            })
+          } else if (!normalizeWhitespace(expText).includes(normalizeWhitespace(trimmedQuote))) {
+            verified = false
+            const detail = `在 experiences/${src.id}.md 中未找到摘录：“${src.quote}”。`
+            issue = issue ?? detail
+            needsReview.push({
+              text: targetText,
+              reason: 'quote_not_found',
+              detail,
+            })
+          }
         }
       }
 
-      claimsOut.push({
+      const resolvedClaim: ResolvedEvidenceClaim = {
         text: targetText,
-        pointer,
-        itemName: claim.itemName,
-        sectionId: claim.sectionId,
-        sources: claim.sources,
+        ...(pointer !== undefined ? { pointer } : {}),
+        ...(claim.itemName !== undefined ? { itemName: claim.itemName } : {}),
+        ...(claim.sectionId !== undefined ? { sectionId: claim.sectionId } : {}),
+        sources,
         verified,
-        issue,
-      })
+        ...(issue !== undefined ? { issue } : {}),
+      }
+      claimsOut.push(resolvedClaim)
     }
 
-    const evidence: EvidenceFile = {
-      version: 1,
+    const evidence: EvidenceFile = stripUndefinedDeep({
+      version: 1 as const,
       resume_sha256: resumeSha256,
       generated_at: new Date().toISOString(),
       claims: claimsOut,
       excluded: input.excluded ?? [],
       needs_review: needsReview,
-    }
+    })
 
     const evidencePath = deriveEvidencePath(resumePath)
     await atomicWriteFile(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`)
 
-    return {
-      ok: true,
+    return stripUndefinedDeep({
+      ok: true as const,
       resume_path: resumePath,
       evidence_path: evidencePath,
       evidence,
-    }
+    })
   })
 }
