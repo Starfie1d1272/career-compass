@@ -21,11 +21,11 @@
 
 ### 方式一：DSH Desktop 原生插件（一键安装，双面板直连对话）
 
-从 [GitHub Releases](https://github.com/Starfie1d1272/career-compass/releases) 下载最新的预构建 `career-compass-0.2.0.tgz`，然后安装到你的 DSH Desktop profile：
+从 [GitHub Releases](https://github.com/Starfie1d1272/career-compass/releases) 下载最新的预构建 `career-compass-<version>.tgz`，然后安装到你的 DSH Desktop profile：
 
 ```bash
 # 下载后本地安装
-dsh plugin --profile <your-profile> add ./career-compass-0.2.0.tgz
+dsh plugin --profile <your-profile> add ./career-compass-<version>.tgz
 ```
 
 重启 DSH Desktop 后即可在工作区中：

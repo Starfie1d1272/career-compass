@@ -30,26 +30,32 @@ jobs:
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME}"
+          PKG_NAME="$(node -p "require('./package.json').name")"
           PKG_VERSION="$(node -p "require('./package.json').version")"
           if [ "${TAG}" != "v${PKG_VERSION}" ]; then
             echo "::error::Tag ${TAG} does not match package.json version v${PKG_VERSION}"
             exit 1
           fi
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "name=${PKG_NAME}" >> "${GITHUB_OUTPUT}"
           echo "version=${PKG_VERSION}" >> "${GITHUB_OUTPUT}"
-          echo "tarball=career-compass-${PKG_VERSION}.tgz" >> "${GITHUB_OUTPUT}"
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test
-      - run: pnpm pack
 
-      - name: Verify packed tarball exists
+      - name: Pack tarball
+        id: pack
         shell: bash
         run: |
-          test -f "${{ steps.version.outputs.tarball }}"
-          ls -lh "${{ steps.version.outputs.tarball }}"
+          TARBALL="$(pnpm pack | tail -n 1 | tr -d '\r')"
+          if [ ! -f "${TARBALL}" ]; then
+            TARBALL="${{ steps.version.outputs.name }}-${{ steps.version.outputs.version }}.tgz"
+          fi
+          test -f "${TARBALL}"
+          ls -lh "${TARBALL}"
+          echo "tarball=${TARBALL}" >> "${GITHUB_OUTPUT}"
 
       - name: Create GitHub Release and upload tarball
         env:
@@ -57,7 +63,7 @@ jobs:
         shell: bash
         run: |
           TAG="${{ steps.version.outputs.tag }}"
-          TARBALL="${{ steps.version.outputs.tarball }}"
+          TARBALL="${{ steps.pack.outputs.tarball }}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${TARBALL}" --clobber
           else
