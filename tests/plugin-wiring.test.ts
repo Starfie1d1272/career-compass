@@ -477,4 +477,44 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     expect(container.querySelector('a')?.getAttribute('href')).toBe('https://careers.example.invalid/jobs/app-002')
     expect(container.querySelector('script')).toBeNull()
   })
+
+  it('normalizes and resolves ?resume= URL deep links missing career/ prefix or using job_key', async () => {
+    const { normalizeResumeQueryParam, resolveResumeSelection } = await import('../src/web/app.tsx')
+    const items = [
+      {
+        path: 'career/resumes/anker-7698626803263736105.resume.yml',
+        kind: 'draft' as const,
+        label: '安克创新 · AI软件产品经理-具身智能',
+        sublabel: '2027校招 · 深圳',
+        updatedAt: 2,
+      },
+      {
+        path: 'career/applications/20261220-dji-2027/resume.yml',
+        kind: 'archived' as const,
+        label: '大疆 · 数字管理研发工程师',
+        sublabel: '20261220-dji-2027',
+        updatedAt: 1,
+      },
+    ]
+
+    expect(normalizeResumeQueryParam('resumes/anker-7698626803263736105.resume.yml')).toBe(
+      'career/resumes/anker-7698626803263736105.resume.yml',
+    )
+    expect(normalizeResumeQueryParam('./applications/20261220-dji-2027/resume.yml')).toBe(
+      'career/applications/20261220-dji-2027/resume.yml',
+    )
+    expect(resolveResumeSelection('resumes/anker-7698626803263736105.resume.yml', items)).toBe(
+      'career/resumes/anker-7698626803263736105.resume.yml',
+    )
+    expect(resolveResumeSelection('anker-7698626803263736105.resume.yml', items)).toBe(
+      'career/resumes/anker-7698626803263736105.resume.yml',
+    )
+    expect(resolveResumeSelection('anker-7698626803263736105', items)).toBe(
+      'career/resumes/anker-7698626803263736105.resume.yml',
+    )
+    expect(resolveResumeSelection('20261220-dji-2027', items)).toBe(
+      'career/applications/20261220-dji-2027/resume.yml',
+    )
+    expect(resolveResumeSelection('', items)).toBe(items[0].path)
+  })
 })

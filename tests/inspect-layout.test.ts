@@ -154,5 +154,32 @@ describe('inspectResumeLayout', () => {
     expect(overRes.pageCount).toBeGreaterThanOrEqual(2)
     expect(overRes.overflowPx).toBeGreaterThan(0)
     expect(overRes.recommendation).toContain('超出')
+
+    const inlineCodeResume = `
+schema:
+  version: "1.0"
+document:
+  title: 行内代码孤行测试
+  language: zh-hans
+basics:
+  name: 测试候选人
+order: ["projects"]
+sections:
+  - id: projects
+    type: projects
+    title: 核心项目
+    items:
+      - id: proj-1
+        name: 检索工具
+        startDate: "2025-09"
+        summary:
+          - "支持命令行 \`grep\` 快速检索并输出匹配结果。"
+`
+    const codePath = join(root, 'inline-code.resume.yml')
+    await writeFile(codePath, inlineCodeResume, 'utf8')
+    const codeRes = await inspectResumeLayout({ resumePath: codePath, workspaceRoot: root, preset: 'balanced' })
+    expect(codeRes.ok).toBe(true)
+    expect(codeRes.browserAvailable).toBe(true)
+    expect(codeRes.orphanBullets).toEqual([])
   })
 })

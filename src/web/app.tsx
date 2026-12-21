@@ -9,7 +9,7 @@ import { ResumePreviewView } from '../ui/ResumePreviewView.tsx'
 
 type ActiveTab = 'jobs' | 'resume'
 
-interface WorkspaceResumeItem {
+export interface WorkspaceResumeItem {
   readonly path: string
   readonly kind: 'draft' | 'archived'
   readonly label: string
@@ -17,10 +17,53 @@ interface WorkspaceResumeItem {
   readonly updatedAt: number
 }
 
+export function normalizeResumeQueryParam(raw: string): string {
+  const cleaned = raw.trim().replaceAll('\\', '/').replace(/^\.\//, '').replace(/^\/+/, '')
+  if (!cleaned) return ''
+  if (cleaned.startsWith('resumes/') || cleaned.startsWith('applications/')) {
+    return `career/${cleaned}`
+  }
+  return cleaned
+}
+
+export function resolveResumeSelection(
+  current: string,
+  items: readonly WorkspaceResumeItem[],
+): string {
+  const norm = normalizeResumeQueryParam(current)
+  if (!norm) return items[0]?.path ?? ''
+  if (items.length === 0) return norm
+
+  const exact = items.find((item) => item.path === current || item.path === norm)
+  if (exact) return exact.path
+
+  const byDraftPrefix = items.find(
+    (item) =>
+      item.path === `career/resumes/${norm}` ||
+      item.path === `career/resumes/${norm}.resume.yml` ||
+      item.path === `career/resumes/${norm}.resume.yaml`,
+  )
+  if (byDraftPrefix) return byDraftPrefix.path
+
+  const byFilename = items.find((item) => item.path.split('/').pop() === norm)
+  if (byFilename) return byFilename.path
+
+  const byStemOrDir = items.find((item) => {
+    if (item.kind === 'draft') {
+      const stem = item.path.split('/').pop()?.replace(/\.resume\.ya?ml$/i, '') ?? ''
+      return stem === norm
+    }
+    return item.sublabel === norm
+  })
+  if (byStemOrDir) return byStemOrDir.path
+
+  return norm
+}
+
 function readInitialRoute(): { tab: ActiveTab; resume: string } {
   if (typeof window === 'undefined') return { tab: 'jobs', resume: '' }
   const params = new URLSearchParams(window.location.search)
-  const resume = params.get('resume')?.trim() ?? ''
+  const resume = normalizeResumeQueryParam(params.get('resume') ?? '')
   if (resume) return { tab: 'resume', resume }
   const tabParam = params.get('tab')?.trim().toLowerCase() ?? ''
   if (tabParam === 'resume') return { tab: 'resume', resume: '' }
@@ -157,7 +200,7 @@ export function WorkbenchApp(): ReactNode {
       : synthesizeResumeItems(data.resumes ?? [])
     setWorkspaceRoot(data.workspaceRoot)
     setResumeItems(items)
-    setSelectedResume((prev) => prev || items[0]?.path || '')
+    setSelectedResume((prev) => resolveResumeSelection(prev, items))
   }, [])
 
   useEffect(() => {
