@@ -9,6 +9,7 @@ import {
   getLocalTodayIso,
   parseDossierSummary,
   STAGE_LABELS,
+  type JobSortMode,
 } from './board-logic.ts'
 
 export interface JobsBoardProps {
@@ -23,6 +24,8 @@ export function JobsBoard({ adapter }: JobsBoardProps): ReactNode {
   const [dossierCache, setDossierCache] = useState<Record<string, string>>({})
   const [latestAppCache, setLatestAppCache] = useState<Record<string, ApplicationSummaryItem | null>>({})
   const [onlyFollowed, setOnlyFollowed] = useState(false)
+  const [hideClosed, setHideClosed] = useState(false)
+  const [sortMode, setSortMode] = useState<JobSortMode>('priority')
   const [stageFilter, setStageFilter] = useState<'all' | JobStage>('all')
   const [pendingKeys, setPendingKeys] = useState<Record<string, boolean>>({})
   const [statusNotice, setStatusNotice] = useState<string | null>(null)
@@ -149,15 +152,17 @@ export function JobsBoard({ adapter }: JobsBoardProps): ReactNode {
 
   const today = useMemo(() => getLocalTodayIso(), [])
   const decorated = useMemo(() => {
-    const sorted = decorateAndSortJobs(jobs, today)
+    const sorted = decorateAndSortJobs(jobs, today, sortMode)
     return sorted.filter((row) => {
       if (onlyFollowed && !row.job.followed) return false
+      if (hideClosed && row.job.availability === 'closed') return false
       if (stageFilter !== 'all' && row.job.stage !== stageFilter) return false
       return true
     })
-  }, [jobs, onlyFollowed, stageFilter, today])
+  }, [jobs, onlyFollowed, hideClosed, sortMode, stageFilter, today])
 
   const followedCount = useMemo(() => jobs.filter((j) => j.followed).length, [jobs])
+  const closedCount = useMemo(() => jobs.filter((j) => j.availability === 'closed').length, [jobs])
 
   if (loading) {
     return <div className="dsh-career-root dsh-career-muted">正在加载本地岗位看板…</div>
@@ -227,6 +232,25 @@ export function JobsBoard({ adapter }: JobsBoardProps): ReactNode {
           >
             关注 ({followedCount})
           </button>
+          <button
+            type="button"
+            data-testid="toggle-hide-closed"
+            aria-pressed={hideClosed}
+            className={`dsh-career-chip ${hideClosed ? 'is-active' : ''}`}
+            onClick={() => setHideClosed((v) => !v)}
+          >
+            {closedCount > 0 ? `隐藏已关闭 (${closedCount})` : '隐藏已关闭'}
+          </button>
+          <select
+            aria-label="排序方式"
+            data-testid="jobs-sort-select"
+            className="dsh-career-select"
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as JobSortMode)}
+          >
+            <option value="priority">默认优先级</option>
+            <option value="verified_at">最近核验</option>
+          </select>
           <select
             aria-label="按阶段筛选"
             className="dsh-career-select"

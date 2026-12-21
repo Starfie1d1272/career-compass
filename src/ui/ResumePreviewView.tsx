@@ -8,6 +8,7 @@ import {
   ResumeRenderer,
   type EvidenceStatus,
   type LayoutPresetId,
+  type PaginationMetrics,
 } from '../resume/index.ts'
 import type { EvidenceFile } from '../core/evidence.ts'
 import type { CareerUiAdapter } from './adapter.ts'
@@ -122,6 +123,7 @@ export function ResumePreviewView({
   const [activeText, setActiveText] = useState<string>('')
   const [printNotice, setPrintNotice] = useState<string | null>(null)
   const [layoutPreset, setLayoutPreset] = useState<LayoutPresetId>('balanced')
+  const [paginationMetrics, setPaginationMetrics] = useState<PaginationMetrics | null>(null)
 
   const layoutOptions = useMemo(() => applyLayoutPreset(layoutPreset), [layoutPreset])
 
@@ -313,6 +315,22 @@ export function ResumePreviewView({
         <div className="dsh-career-toolbar-left">
           <span className="dsh-career-title">{model.documentTitle || model.header.name}</span>
           {isArchived && <span className="dsh-career-badge-archived">归档快照（冻结证据）</span>}
+          {paginationMetrics && paginationMetrics.contentHeightPx > 0 && (
+            paginationMetrics.pageCount === 1 ? (
+              <span
+                className={paginationMetrics.fillRatio >= 0.75 ? 'dsh-career-badge-ok' : 'dsh-career-badge-count'}
+                data-testid="pagination-metrics-badge"
+              >
+                {`1 页 · ${Math.round(paginationMetrics.fillRatio * 100)}%`}
+              </span>
+            ) : (
+              <span className="dsh-career-reminder" data-testid="pagination-metrics-badge">
+                {paginationMetrics.overflowPx > 0
+                  ? `${paginationMetrics.pageCount} 页 · 超出 ${paginationMetrics.overflowPx}px`
+                  : `${paginationMetrics.pageCount} 页 · 末页 ${Math.round(paginationMetrics.lastPageFillRatio * 100)}%`}
+              </span>
+            )
+          )}
           {evidenceState.status === 'valid' && (
             <span className="dsh-career-badge-ok">证据已关联</span>
           )}
@@ -406,6 +424,7 @@ export function ResumePreviewView({
             setActivePointer(pointer)
             setActiveText(text)
           }}
+          onMetricsChange={setPaginationMetrics}
         />
       </div>
     </div>

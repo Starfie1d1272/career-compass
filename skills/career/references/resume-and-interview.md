@@ -34,7 +34,13 @@
 3. **调用 `career_validate_resume`**：
    - 入参边界见 `SKILL.md`「事实与证据边界」（仅传 `job_key` 与 `claims`，不自算哈希或指针）。
    - 若返回 `needs_review`（如正文同文歧义或摘录未找到），按提示补充 `itemName`/`sectionId` 或修正摘录/正文后重试一次。
-4. **交付提示**：生成后告知用户右侧边栏已可直接预览 `<job_key>.resume.yml`（支持「紧凑 / 默认 / 舒展」三档 A4 密度切换，点击任意 bullet 可查看原文出处）：
+4. **排版自检与交付提示**：
+   - **优先调用 `inspect-layout` 自检一页排版**：
+     ```bash
+     career-compass inspect-layout career/resumes/<job_key>.resume.yml --workspace . --preset balanced
+     ```
+     若报 `overflowPx > 0` 或 `pageCount > 1`，先精简冗余词再重测（必要时切 `--preset compact`）；若 `orphanBullets` 非空，微调措辞收齐末行；未检测到本机浏览器时会自动降级返回 `browserAvailable: false`，不阻塞交付。
+   - **交付回复带上直达深链接**：提供 `http://127.0.0.1:4317/?resume=career/resumes/<job_key>.resume.yml`（本地工作台自动切到「简历预览」并选中该简历，支持「紧凑 / 默认 / 舒展」三档 A4 密度切换与实时分页预览，点击任意 bullet 可查看原文出处）；
    - **控页顺序**：超出几行先精简冗余词再切 `compact`，低于 75% 先补强旗舰项目细节再切 `airy`；
    - **导出命名**：推荐保存为 `姓名-目标岗位-毕业届别-学校.pdf`。
 

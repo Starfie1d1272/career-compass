@@ -63,10 +63,14 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
       expect(indexRes.status).toBe(200)
       expect(await indexRes.text()).toContain('/assets/app.js')
 
-      // 2. Workspace discovery
+      // 2. Workspace discovery (returns both legacy resumes[] and structured resumeItems[])
       const wsRes = await fetch(`${handle.url}/api/workspace`)
-      const wsData = (await wsRes.json()) as { resumes: string[] }
+      const wsData = (await wsRes.json()) as {
+        resumes: string[]
+        resumeItems: Array<{ path: string; kind: string; label: string; sublabel: string; updatedAt: number }>
+      }
       expect(wsData.resumes).toContain('career/resumes/demo.resume.yml')
+      expect(wsData.resumeItems.some((item) => item.path === 'career/resumes/demo.resume.yml' && item.kind === 'draft')).toBe(true)
 
       // 3. Raw byte file read
       const fileRes = await fetch(`${handle.url}/api/file?path=career/resumes/demo.resume.yml`)
@@ -107,6 +111,66 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
       const sseRes = await fetch(`${handle.url}/api/events`, { signal: sseController.signal })
       expect(sseRes.headers.get('content-type')).toContain('text/event-stream')
       sseController.abort()
+    } finally {
+      await handle.close()
+    }
+  })
+
+  it('builds readable resumeItems ordered drafts-first by mtimeMs desc with job and title fallbacks', async () => {
+    const { utimes } = await import('node:fs/promises')
+    const upsertRes = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 50,
+        method: 'tools/call',
+        params: {
+          name: 'career_upsert_job',
+          arguments: { company: '安克创新', batch: '2027校招', role: 'AI软件产品经理', location: '深圳' },
+        },
+      },
+      root,
+    )
+    const jobKey = (upsertRes?.result as { structuredContent: { job: { job_key: string } } })
+      .structuredContent.job.job_key
+
+    const jobResumePath = join(root, 'career', 'resumes', `${jobKey}.resume.yml`)
+    const titleResumePath = join(root, 'career', 'resumes', 'custom-title.resume.yml')
+    const fallbackResumePath = join(root, 'career', 'resumes', 'plain-fallback.resume.yml')
+    const archivedDir = join(root, 'career', 'applications', `20261220-${jobKey}`)
+    await mkdir(archivedDir, { recursive: true })
+    const archivedResumePath = join(archivedDir, 'resume.yml')
+
+    await writeFile(jobResumePath, 'schema:\n  version: "1.0"\ndocument:\n  title: 被覆盖标题\n', 'utf8')
+    await writeFile(titleResumePath, 'schema:\n  version: "1.0"\ndocument:\n  title: 通用技术产品经理\n', 'utf8')
+    await writeFile(fallbackResumePath, 'schema:\n  version: "1.0"\n', 'utf8')
+    await writeFile(archivedResumePath, 'schema:\n  version: "1.0"\n', 'utf8')
+
+    // Set deterministic mtimes: titleResume newest, jobResume middle, fallback oldest
+    await utimes(fallbackResumePath, new Date('2026-12-01T00:00:00Z'), new Date('2026-12-01T00:00:00Z'))
+    await utimes(jobResumePath, new Date('2026-12-10T00:00:00Z'), new Date('2026-12-10T00:00:00Z'))
+    await utimes(titleResumePath, new Date('2026-12-20T00:00:00Z'), new Date('2026-12-20T00:00:00Z'))
+
+    const handle = await createWebWorkbenchServer({ workspaceRoot: root, port: 0 })
+    try {
+      const wsRes = await fetch(`${handle.url}/api/workspace`)
+      const data = (await wsRes.json()) as {
+        resumes: string[]
+        resumeItems: Array<{ path: string; kind: string; label: string; sublabel: string; updatedAt: number }>
+      }
+      expect(data.resumes).toEqual(data.resumeItems.map((i) => i.path))
+      expect(data.resumeItems.map((i) => i.kind)).toEqual(['draft', 'draft', 'draft', 'archived'])
+      expect(data.resumeItems.map((i) => i.path)).toEqual([
+        'career/resumes/custom-title.resume.yml',
+        `career/resumes/${jobKey}.resume.yml`,
+        'career/resumes/plain-fallback.resume.yml',
+        `career/applications/20261220-${jobKey}/resume.yml`,
+      ])
+      expect(data.resumeItems[0].label).toBe('通用技术产品经理')
+      expect(data.resumeItems[1].label).toBe('安克创新 · AI软件产品经理')
+      expect(data.resumeItems[1].sublabel).toBe('2027校招 · 深圳')
+      expect(data.resumeItems[2].label).toBe('plain-fallback')
+      expect(data.resumeItems[3].label).toBe('安克创新 · AI软件产品经理')
+      expect(data.resumeItems[3].sublabel).toBe(`20261220-${jobKey}`)
     } finally {
       await handle.close()
     }

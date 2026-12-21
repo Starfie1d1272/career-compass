@@ -5,6 +5,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CORE_TOOL_SPECS } from '../core/tool-specs.ts'
 import { startMcpServer } from '../mcp/server.ts'
+import { inspectResumeLayout } from '../resume/inspect-layout.ts'
+import type { LayoutPresetId } from '../resume/layout.ts'
 import { createWebWorkbenchServer } from '../web/server.ts'
 
 function readPackageVersion(): string {
@@ -53,6 +55,7 @@ function printHelp(): void {
       '',
       'Usage:',
       '  career-compass exec <tool_name> [--workspace <dir>] [--json <json> | --stdin]',
+      '  career-compass inspect-layout <resume_path> [--workspace <dir>] [--preset balanced|compact|airy] [--screenshot <out.png>]',
       '  career-compass setup [--agent <antigravity|cursor|claude|codex|all>] [--workspace <dir>] [--dry-run]',
       '  career-compass mcp [--workspace <dir>]',
       '  career-compass ui [--workspace <dir>] [--port <port>]',
@@ -60,10 +63,11 @@ function printHelp(): void {
       '  career-compass --help',
       '',
       'Commands:',
-      `  exec   Execute a core tool directly without MCP (${toolNames}).`,
-      '  setup  Auto-configure MCP for Antigravity / Cursor, or print one-line commands for Claude Code / Codex.',
-      '  mcp    Start stdio MCP server exposing the 4 career_* tools.',
-      '  ui     Start local browser workbench (Jobs Board + Resume Preview + Evidence + Print PDF).',
+      `  exec            Execute a core tool directly without MCP (${toolNames}).`,
+      '  inspect-layout  Measure real A4 pagination, overflow, and orphan bullets in headless Chrome.',
+      '  setup           Auto-configure MCP for Antigravity / Cursor, or print one-line commands for Claude Code / Codex.',
+      '  mcp             Start stdio MCP server exposing the 4 career_* tools.',
+      '  ui              Start local browser workbench (Jobs Board + Resume Preview + Evidence + Print PDF).',
       '',
     ].join('\n'),
   )
@@ -214,6 +218,29 @@ async function main(): Promise<void> {
 
   if (command === 'exec') {
     await handleExec(args, workspaceRoot)
+    return
+  }
+
+  if (command === 'inspect-layout') {
+    const resumePath = args[1]
+    if (!resumePath || resumePath.startsWith('-')) {
+      process.stderr.write('Missing <resume_path>. Usage: career-compass inspect-layout <resume_path> [--workspace <dir>] [--preset balanced|compact|airy] [--screenshot <out.png>]\n')
+      process.exit(1)
+    }
+    const presetRaw = (getFlagValue(args, '--preset') ?? 'balanced').toLowerCase()
+    if (presetRaw !== 'balanced' && presetRaw !== 'compact' && presetRaw !== 'airy') {
+      process.stderr.write(`Invalid --preset value: ${presetRaw}. Expected: balanced, compact, airy\n`)
+      process.exit(1)
+    }
+    const screenshotPath = getFlagValue(args, '--screenshot')
+    const result = await inspectResumeLayout({
+      resumePath,
+      workspaceRoot,
+      preset: presetRaw as LayoutPresetId,
+      screenshotPath,
+    })
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+    if (!result.ok) process.exit(1)
     return
   }
 

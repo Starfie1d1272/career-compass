@@ -62,3 +62,4 @@ career-compass exec <tool_name> --workspace . --json '<JSON>'
   最小入参：`{ "job_key", "resume_path?", "claims": [{ "text", "itemName?", "sectionId?", "sources": [{ "id", "quote" }] }] }`
 - `career_record_application`：首次冻结材料、同次申请补传 PDF/反馈、或显式 `reapply=true` 新建申请 ID。
   最小入参：`{ "job_key", "application_id?", "applied_at?", "resume_path?", "pdf_path?", "is_submitted_artifact?", "note?", "reapply?" }`
+- `career-compass inspect-layout <resume_path> [--workspace .] [--preset balanced|compact|airy] [--screenshot <out.png>]`：CLI 排版自检（调用本机 headless Chrome 测量真实 A4 页数、溢出像素与孤行 bullet；无浏览器时优雅降级）。

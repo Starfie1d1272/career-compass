@@ -1,11 +1,22 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { watch, type FSWatcher } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parse as parseYaml } from 'yaml'
 import { executeCareerCommand } from '../core/commands.ts'
 import { listJobApplications } from '../core/applications.ts'
+import { readJobs } from '../core/jobs.ts'
+import type { JobRecord } from '../core/job-types.ts'
 import { careerPaths, exists, resolveWithinWorkspace } from '../core/io.ts'
+
+export interface WorkspaceResumeItem {
+  readonly path: string
+  readonly kind: 'draft' | 'archived'
+  readonly label: string
+  readonly sublabel: string
+  readonly updatedAt: number
+}
 
 export interface WebWorkbenchOptions {
   readonly workspaceRoot: string
@@ -32,16 +43,86 @@ function defaultAssetsDir(): string {
   return resolve(process.cwd(), 'lib')
 }
 
-async function listAvailableResumes(workspaceRoot: string): Promise<string[]> {
+function extractYamlDocumentTitle(rawYaml: string): string {
+  try {
+    const parsed = parseYaml(rawYaml) as { document?: { title?: unknown } } | null
+    const title = parsed?.document?.title
+    return typeof title === 'string' ? title.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+function matchArchivedJob(appDirName: string, jobsByKey: ReadonlyMap<string, JobRecord>): JobRecord | null {
+  const withoutDate = appDirName.replace(/^\d{8}-/, '')
+  const direct = jobsByKey.get(withoutDate) ?? jobsByKey.get(appDirName)
+  if (direct) return direct
+  const withoutSuffix = withoutDate.replace(/-\d+$/, '')
+  const suffixMatch = jobsByKey.get(withoutSuffix)
+  if (suffixMatch) return suffixMatch
+  for (const [jobKey, job] of jobsByKey) {
+    if (withoutDate === jobKey || withoutDate.startsWith(`${jobKey}-`) || appDirName.endsWith(`-${jobKey}`)) {
+      return job
+    }
+  }
+  return null
+}
+
+function formatJobLabel(job: JobRecord): string {
+  return [job.company, job.role].filter(Boolean).join(' · ')
+}
+
+export async function listWorkspaceResumeItems(workspaceRoot: string): Promise<WorkspaceResumeItem[]> {
   const paths = careerPaths(workspaceRoot)
-  const found: string[] = []
+  const items: WorkspaceResumeItem[] = []
+
+  let jobsByKey = new Map<string, JobRecord>()
+  try {
+    const jobs = await readJobs(workspaceRoot)
+    jobsByKey = new Map(jobs.map((j) => [j.job_key, j]))
+  } catch {
+    jobsByKey = new Map()
+  }
 
   if (await exists(paths.resumesDir)) {
     const entries = await readdir(paths.resumesDir, { withFileTypes: true })
     for (const entry of entries) {
-      if (entry.isFile() && /\.resume\.ya?ml$/i.test(entry.name)) {
-        found.push(`career/resumes/${entry.name}`)
+      if (!entry.isFile() || !/\.resume\.ya?ml$/i.test(entry.name)) continue
+      const absPath = join(paths.resumesDir, entry.name)
+      const relPath = `career/resumes/${entry.name}`
+      const stem = entry.name.replace(/\.resume\.ya?ml$/i, '')
+      let updatedAt = 0
+      try {
+        const info = await stat(absPath)
+        updatedAt = info.mtimeMs
+      } catch {
+        updatedAt = 0
       }
+
+      const matchedJob = jobsByKey.get(stem) ?? null
+      let label = matchedJob ? formatJobLabel(matchedJob) : ''
+      let usedDocTitle = false
+      if (!label) {
+        try {
+          const raw = await readFile(absPath, 'utf8')
+          const docTitle = extractYamlDocumentTitle(raw)
+          if (docTitle) {
+            label = docTitle
+            usedDocTitle = true
+          }
+        } catch {
+          // ignore read error
+        }
+      }
+      if (!label) label = stem
+
+      const sublabel = matchedJob
+        ? [matchedJob.batch, matchedJob.location].filter(Boolean).join(' · ') || '简历草稿'
+        : usedDocTitle
+          ? stem
+          : '简历草稿'
+
+      items.push({ path: relPath, kind: 'draft', label, sublabel, updatedAt })
     }
   }
 
@@ -50,15 +131,46 @@ async function listAvailableResumes(workspaceRoot: string): Promise<string[]> {
     for (const dir of dirs) {
       if (!dir.isDirectory() || dir.name.startsWith('.tmp-')) continue
       for (const name of ['resume.yml', 'resume.yaml']) {
-        const candidate = join(paths.applicationsDir, dir.name, name)
-        if (await exists(candidate)) {
-          found.push(`career/applications/${dir.name}/${name}`)
+        const absPath = join(paths.applicationsDir, dir.name, name)
+        if (!(await exists(absPath))) continue
+        const relPath = `career/applications/${dir.name}/${name}`
+        let updatedAt = 0
+        try {
+          const info = await stat(absPath)
+          updatedAt = info.mtimeMs
+        } catch {
+          updatedAt = 0
         }
+
+        const matchedJob = matchArchivedJob(dir.name, jobsByKey)
+        let label = matchedJob ? formatJobLabel(matchedJob) : ''
+        if (!label) {
+          try {
+            const raw = await readFile(absPath, 'utf8')
+            const docTitle = extractYamlDocumentTitle(raw)
+            if (docTitle) label = docTitle
+          } catch {
+            // ignore read error
+          }
+        }
+        if (!label) label = dir.name
+
+        items.push({
+          path: relPath,
+          kind: 'archived',
+          label,
+          sublabel: dir.name,
+          updatedAt,
+        })
       }
     }
   }
 
-  return found.sort()
+  return items.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === 'draft' ? -1 : 1
+    if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
+    return a.path.localeCompare(b.path)
+  })
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -263,8 +375,9 @@ export async function createWebWorkbenchServer(
       }
 
       if (req.method === 'GET' && pathname === '/api/workspace') {
-        const resumes = await listAvailableResumes(workspaceRoot)
-        sendJson(res, 200, { workspaceRoot, resumes })
+        const resumeItems = await listWorkspaceResumeItems(workspaceRoot)
+        const resumes = resumeItems.map((item) => item.path)
+        sendJson(res, 200, { workspaceRoot, resumes, resumeItems })
         return
       }
 

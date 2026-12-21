@@ -414,6 +414,44 @@
   background: rgba(148, 163, 184, 0.14);
 }
 
+.cc-paginated-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.cc-page-slot {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.cc-page-divider {
+  width: 100%;
+  padding: 10px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cc-page-divider-line {
+  flex: 1;
+  height: 0;
+  border-top: 1px dashed rgba(15, 23, 42, 0.25);
+}
+
+.cc-page-divider-label {
+  font-size: 11px;
+  color: rgba(15, 23, 42, 0.5);
+  white-space: nowrap;
+}
+
+.paginate-subsection {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
 /* Local browser workbench shell */
 .cc-web-shell {
   display: flex;
@@ -455,6 +493,117 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.cc-web-resume-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.cc-resume-sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  border-right: 1px solid rgba(148, 163, 184, 0.28);
+  background: #ffffff;
+  overflow-y: auto;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cc-resume-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cc-resume-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+  padding: 2px 8px;
+  letter-spacing: 0.02em;
+}
+
+.cc-resume-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  padding: 7px 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cc-resume-item:hover {
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.cc-resume-item.is-active {
+  background: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.3);
+  color: #1d4ed8;
+}
+
+.cc-resume-item-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc-resume-item-sub {
+  font-size: 11px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc-resume-item.is-active .cc-resume-item-sub {
+  color: #3b82f6;
+}
+
+.cc-resume-mobile-bar {
+  display: none;
+  padding: 8px 12px;
+  background: #ffffff;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.cc-resume-mobile-bar .dsh-career-select {
+  width: 100%;
+}
+
+.cc-resume-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (max-width: 899px) {
+  .cc-web-resume-layout {
+    flex-direction: column;
+  }
+  .cc-resume-sidebar {
+    display: none;
+  }
+  .cc-resume-mobile-bar {
+    display: block;
+  }
 }
 
 .cc-web-modal-backdrop {

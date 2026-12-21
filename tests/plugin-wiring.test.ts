@@ -168,12 +168,61 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
 
     const rows = decorateAndSortJobs(
       [
-        { ...base, job_key: 'offer', availability: 'open', stage: 'offer', deadline: '2026-12-22' },
-        { ...base, job_key: 'soon', availability: 'open', stage: 'preparing', deadline: '2026-12-25' },
+        { ...base, job_key: 'offer', availability: 'open', stage: 'offer', deadline: '2026-12-22', verified_at: '2026-12-10' },
+        { ...base, job_key: 'soon', availability: 'open', stage: 'preparing', deadline: '2026-12-25', verified_at: '2026-12-18' },
+        { ...base, job_key: 'closed-followed', availability: 'closed', stage: 'exploring', followed: true, follow_up_on: '2026-12-20', verified_at: '2026-12-21' },
+        { ...base, job_key: 'unknown-active', availability: 'unknown', stage: 'exploring', verified_at: '2026-12-14' },
       ],
       '2026-12-21',
     )
-    expect(rows.map((r) => r.job.job_key)).toEqual(['soon', 'offer'])
+    expect(rows.map((r) => r.job.job_key)).toEqual(['soon', 'unknown-active', 'offer', 'closed-followed'])
+
+    const byVerified = decorateAndSortJobs(
+      [
+        { ...base, job_key: 'old', availability: 'open', stage: 'exploring', verified_at: '2026-12-10' },
+        { ...base, job_key: 'newest', availability: 'closed', stage: 'exploring', verified_at: '2026-12-21' },
+        { ...base, job_key: 'mid', availability: 'open', stage: 'exploring', verified_at: '2026-12-15' },
+      ],
+      '2026-12-21',
+      'verified_at',
+    )
+    expect(byVerified.map((r) => r.job.job_key)).toEqual(['newest', 'mid', 'old'])
+  })
+
+  it('JobsBoard toggles hide-closed chip and switches sort order to verified_at', async () => {
+    const adapter: CareerUiAdapter = {
+      mode: 'web',
+      readBytes: async () => null,
+      readText: vi.fn(async (relPath: string) => {
+        if (relPath === 'career/jobs/jobs.csv') {
+          return [
+            'job_key,company,batch,role,location,source_url,verified_at,availability,assessment,stage,followed,deadline,follow_up_on,next_action',
+            'open-old,开放公司,2027,产品,深圳,,2026-12-10,open,,exploring,false,,,',
+            'closed-new,关闭公司,2027,运营,深圳,,2026-12-21,closed,,exploring,false,,,',
+          ].join('\n')
+        }
+        return null
+      }),
+      watchPath: () => () => {},
+      listApplications: async () => [],
+      openDocument: vi.fn(),
+      toggleFollow: vi.fn(async () => ({ ok: true })),
+      markApplied: vi.fn(async () => ({ ok: true })),
+      updateStage: vi.fn(async () => ({ ok: true })),
+      triggerAgent: vi.fn(async ({ prompt }) => ({ ok: true, mode: 'copied' as const, message: 'ok', prompt })),
+    }
+
+    const { container } = render(createElement(JobsBoard, { adapter }))
+    await waitFor(() => expect(screen.getByTestId('career-jobs-board')).toBeTruthy())
+
+    const rowKeys = () => Array.from(container.querySelectorAll('.dsh-career-row')).map((el) => el.getAttribute('data-job-key'))
+    expect(rowKeys()).toEqual(['open-old', 'closed-new'])
+
+    fireEvent.change(screen.getByTestId('jobs-sort-select'), { target: { value: 'verified_at' } })
+    expect(rowKeys()).toEqual(['closed-new', 'open-old'])
+
+    fireEvent.click(screen.getByTestId('toggle-hide-closed'))
+    expect(rowKeys()).toEqual(['open-old'])
   })
 
   it('JobsTab uses requestId+mode on session.prompt, subscribes via resources.source(), and re-enables button after send', async () => {

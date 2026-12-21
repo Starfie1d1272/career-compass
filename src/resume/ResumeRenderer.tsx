@@ -10,6 +10,8 @@ import type { RenderBullet, RenderModel, RenderSection } from './models.ts'
 import { formatDate, formatDateRange } from './format-date.ts'
 import { inlineMdProps } from './inline-md.ts'
 import { DEFAULT_LAYOUT_OPTIONS, resolveLayoutTokens, type LayoutOptions } from './layout.ts'
+import { PaginatedPaper } from './PaginatedPaper.tsx'
+import type { PaginationMetrics } from './paginate-pack.ts'
 import { buildHeaderContactParts, isSafeImageSrc } from './resume-parts.ts'
 import { getResumeTemplate, type ResumeTemplateStyle } from './templates.ts'
 
@@ -26,6 +28,8 @@ export interface ResumeRendererProps {
   readonly onSelectPointer?: (pointer: string, text: string) => void
   /** When true, hides all interactive evidence styling for clean PDF printing. */
   readonly printMode?: boolean
+  /** Fired after measuring real A4 page packing. */
+  readonly onMetricsChange?: (metrics: PaginationMetrics) => void
 }
 
 function renderBulletRow(
@@ -166,25 +170,55 @@ function SectionHeading({
   )
 }
 
-function renderSection(
+function subsectionBlock(
+  key: string,
+  sectionId: string,
+  children: ReactNode,
+  options: {
+    paddingTop?: number
+    sectionStart?: boolean
+    subsectionId?: string
+  } = {},
+): ReactNode {
+  const { paddingTop = 0, sectionStart = false, subsectionId } = options
+  return (
+    <div
+      key={key}
+      className="paginate-block paginate-subsection"
+      data-section-id={sectionId}
+      data-section-start={sectionStart ? 'true' : undefined}
+      data-subsection-id={subsectionId}
+      style={paddingTop > 0 ? { paddingTop } : undefined}
+    >
+      {children}
+    </div>
+  )
+}
+
+function emitSectionBlocks(
   section: RenderSection,
+  blocks: ReactNode[],
   lang: string,
   template: ResumeTemplateStyle,
   tokens: ReturnType<typeof resolveLayoutTokens>,
   bulletOpts: Parameters<typeof renderBulletRow>[2],
-): ReactNode {
-  return (
-    <section
-      key={section.id}
-      data-section-id={section.id}
-      style={{ marginTop: tokens.sectionGap }}
-    >
-      <SectionHeading title={section.title} template={template} fontSize={tokens.font.sectionHead} />
-
-      {section.variant === 'entries' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.entryGap }}>
-          {section.entries.map((entry) => (
-            <article key={entry.id} className="paginate-subsection">
+): void {
+  if (section.variant === 'entries') {
+    section.entries.forEach((entry, idx) => {
+      const isFirst = idx === 0
+      blocks.push(
+        subsectionBlock(
+          `${section.id}-${entry.id}`,
+          section.id,
+          <>
+            {isFirst && (
+              <SectionHeading
+                title={section.title}
+                template={template}
+                fontSize={tokens.font.sectionHead}
+              />
+            )}
+            <article>
               <div
                 style={{
                   display: 'flex',
@@ -248,14 +282,34 @@ function renderSection(
                 </div>
               )}
             </article>
-          ))}
-        </div>
-      )}
+          </>,
+          {
+            paddingTop: isFirst ? tokens.sectionGap : tokens.entryGap,
+            sectionStart: isFirst,
+            subsectionId: `${section.id}-${entry.id}`,
+          },
+        ),
+      )
+    })
+    return
+  }
 
-      {section.variant === 'skills' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          {section.skills.map((skill) => (
-            <div key={skill.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+  if (section.variant === 'skills') {
+    section.skills.forEach((skill, idx) => {
+      const isFirst = idx === 0
+      blocks.push(
+        subsectionBlock(
+          `${section.id}-skill-${skill.id}`,
+          section.id,
+          <>
+            {isFirst && (
+              <SectionHeading
+                title={section.title}
+                template={template}
+                fontSize={tokens.font.sectionHead}
+              />
+            )}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
               <span
                 style={{
                   fontWeight: 600,
@@ -271,14 +325,34 @@ function renderSection(
                 {skill.keywords.join(template.keywords.separator)}
               </span>
             </div>
-          ))}
-        </div>
-      )}
+          </>,
+          {
+            paddingTop: isFirst ? tokens.sectionGap : 3,
+            sectionStart: isFirst,
+            subsectionId: `${section.id}-skill-${skill.id}`,
+          },
+        ),
+      )
+    })
+    return
+  }
 
-      {section.variant === 'certificates' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          {section.certificates.map((cert) => (
-            <div key={cert.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+  if (section.variant === 'certificates') {
+    section.certificates.forEach((cert, idx) => {
+      const isFirst = idx === 0
+      blocks.push(
+        subsectionBlock(
+          `${section.id}-cert-${cert.id}`,
+          section.id,
+          <>
+            {isFirst && (
+              <SectionHeading
+                title={section.title}
+                template={template}
+                fontSize={tokens.font.sectionHead}
+              />
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
               <span style={{ color: template.colors.entry }}>
                 <strong>{cert.name}</strong>
                 {cert.issuer ? ` · ${cert.issuer}` : ''}
@@ -287,14 +361,34 @@ function renderSection(
                 {formatDate(cert.date, lang)}
               </span>
             </div>
-          ))}
-        </div>
-      )}
+          </>,
+          {
+            paddingTop: isFirst ? tokens.sectionGap : 3,
+            sectionStart: isFirst,
+            subsectionId: `${section.id}-cert-${cert.id}`,
+          },
+        ),
+      )
+    })
+    return
+  }
 
-      {section.variant === 'awards' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {section.awards.map((award) => (
-            <article key={award.id} className="paginate-subsection">
+  if (section.variant === 'awards') {
+    section.awards.forEach((award, idx) => {
+      const isFirst = idx === 0
+      blocks.push(
+        subsectionBlock(
+          `${section.id}-award-${award.id}`,
+          section.id,
+          <>
+            {isFirst && (
+              <SectionHeading
+                title={section.title}
+                template={template}
+                fontSize={tokens.font.sectionHead}
+              />
+            )}
+            <article>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                 <span style={{ color: template.colors.entry }}>
                   <strong>{award.name}</strong>
@@ -310,24 +404,47 @@ function renderSection(
                 </ul>
               )}
             </article>
-          ))}
-        </div>
-      )}
+          </>,
+          {
+            paddingTop: isFirst ? tokens.sectionGap : 5,
+            sectionStart: isFirst,
+            subsectionId: `${section.id}-award-${award.id}`,
+          },
+        ),
+      )
+    })
+    return
+  }
 
-      {section.variant === 'langAndInterests' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          {section.rows.map((row) => (
-            <div key={row.id} style={{ display: 'flex', gap: 8 }}>
-              <span style={{ fontWeight: 600, color: template.colors.entry, minWidth: 96 }}>
-                {row.label}
-              </span>
-              <span style={{ color: template.colors.body }}>{row.value}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  )
+  section.rows.forEach((row, idx) => {
+    const isFirst = idx === 0
+    blocks.push(
+      subsectionBlock(
+        `${section.id}-row-${row.id}`,
+        section.id,
+        <>
+          {isFirst && (
+            <SectionHeading
+              title={section.title}
+              template={template}
+              fontSize={tokens.font.sectionHead}
+            />
+          )}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <span style={{ fontWeight: 600, color: template.colors.entry, minWidth: 96 }}>
+              {row.label}
+            </span>
+            <span style={{ color: template.colors.body }}>{row.value}</span>
+          </div>
+        </>,
+        {
+          paddingTop: isFirst ? tokens.sectionGap : 3,
+          sectionStart: isFirst,
+          subsectionId: `${section.id}-row-${row.id}`,
+        },
+      ),
+    )
+  })
 }
 
 export function ResumeRenderer({
@@ -337,6 +454,7 @@ export function ResumeRenderer({
   activePointer,
   onSelectPointer,
   printMode = false,
+  onMetricsChange,
 }: ResumeRendererProps): ReactNode {
   const template = getResumeTemplate(model.templateId)
   const tokens = resolveLayoutTokens(layout)
@@ -351,109 +469,150 @@ export function ResumeRenderer({
   const contactParts = buildHeaderContactParts(model.header)
   const photoSrc = isSafeImageSrc(model.header.photo) ? model.header.photo!.trim() : null
 
-  return (
-    <div
-      className="dsh-career-paper paper"
-      data-template={model.templateId}
+  const blocks: ReactNode[] = []
+
+  blocks.push(
+    <header
+      key="header"
+      className="paginate-block"
       style={{
-        width: '100%',
-        maxWidth: tokens.page.widthPx,
-        minHeight: tokens.page.heightPx,
-        margin: '0 auto',
-        padding: tokens.page.marginPx,
-        boxSizing: 'border-box',
-        background: '#ffffff',
-        color: template.colors.body,
-        fontFamily: model.fontFamily,
-        fontSize: tokens.font.body,
-        lineHeight: tokens.lineHeight,
-        boxShadow: printMode ? 'none' : '0 2px 12px rgba(15, 23, 42, 0.10)',
+        display: 'flex',
+        flexDirection: template.header.layout === 'stacked' ? 'column' : 'row',
+        justifyContent: 'space-between',
+        alignItems: template.header.layout === 'stacked' ? 'flex-start' : 'flex-end',
+        gap: 10,
+        paddingBottom: 6,
+        borderBottom: `1px solid ${template.colors.ruleLight}`,
       }}
     >
-      <header
-        style={{
-          display: 'flex',
-          flexDirection: template.header.layout === 'stacked' ? 'column' : 'row',
-          justifyContent: 'space-between',
-          alignItems: template.header.layout === 'stacked' ? 'flex-start' : 'flex-end',
-          gap: 10,
-          paddingBottom: 6,
-          borderBottom: `1px solid ${template.colors.ruleLight}`,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-          {photoSrc && (
-            <img
-              src={photoSrc}
-              alt={model.header.name}
-              style={{
-                width: 56,
-                height: 70,
-                objectFit: 'cover',
-                borderRadius: 4,
-                flexShrink: 0,
-              }}
-            />
-          )}
-          <div style={{ minWidth: 0 }}>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: Math.round(tokens.font.name * template.header.nameScale),
-                fontWeight: template.header.nameWeight,
-                color: template.colors.name,
-                lineHeight: 1.2,
-              }}
-            >
-              {model.header.name}
-            </h1>
-            {model.header.headline && (
-              <div style={{ fontSize: tokens.font.headline, color: template.colors.meta, marginTop: 2 }}>
-                {model.header.headline}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {contactParts.length > 0 && (
-          <div
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+        {photoSrc && (
+          <img
+            src={photoSrc}
+            alt={model.header.name}
             style={{
-              fontSize: tokens.font.meta,
-              color: template.colors.meta,
-              maxWidth: template.header.contactMaxWidth,
-              textAlign: template.header.layout === 'stacked' ? 'left' : 'right',
+              width: 56,
+              height: 70,
+              objectFit: 'cover',
+              borderRadius: 4,
+              flexShrink: 0,
+            }}
+          />
+        )}
+        <div style={{ minWidth: 0 }}>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: Math.round(tokens.font.name * template.header.nameScale),
+              fontWeight: template.header.nameWeight,
+              color: template.colors.name,
+              lineHeight: 1.2,
             }}
           >
-            {contactParts.map((part, idx) => (
-              <span key={`${part.label}-${idx}`}>
-                {idx > 0 ? template.header.socialSeparator : null}
-                {part.href ? (
-                  <a
-                    href={part.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: 'inherit', textDecoration: 'underline', textDecorationColor: template.colors.ruleLight }}
-                  >
-                    {part.label}
-                  </a>
-                ) : (
-                  part.label
-                )}
-              </span>
-            ))}
-          </div>
-        )}
-      </header>
+            {model.header.name}
+          </h1>
+          {model.header.headline && (
+            <div style={{ fontSize: tokens.font.headline, color: template.colors.meta, marginTop: 2 }}>
+              {model.header.headline}
+            </div>
+          )}
+        </div>
+      </div>
 
-      {model.header.summaryItems.length > 0 && (
-        <ul style={{ margin: '8px 0 0', padding: 0, listStyle: 'none' }}>
+      {contactParts.length > 0 && (
+        <div
+          style={{
+            fontSize: tokens.font.meta,
+            color: template.colors.meta,
+            maxWidth: template.header.contactMaxWidth,
+            textAlign: template.header.layout === 'stacked' ? 'left' : 'right',
+          }}
+        >
+          {contactParts.map((part, idx) => (
+            <span key={`${part.label}-${idx}`}>
+              {idx > 0 ? template.header.socialSeparator : null}
+              {part.href ? (
+                <a
+                  href={part.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: 'inherit', textDecoration: 'underline', textDecorationColor: template.colors.ruleLight }}
+                >
+                  {part.label}
+                </a>
+              ) : (
+                part.label
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+    </header>,
+  )
+
+  if (model.header.summaryItems.length > 0) {
+    blocks.push(
+      <div key="summary" className="paginate-block" style={{ paddingTop: 8 }}>
+        <ul style={{ margin: 0, padding: 0, listStyle: 'none' }}>
           {model.header.summaryItems.map((bullet) => renderBulletRow(bullet, template, bulletOpts))}
         </ul>
-      )}
+      </div>,
+    )
+  }
 
-      {model.sections.map((section) =>
-        renderSection(section, model.lang, template, tokens, bulletOpts),
-      )}
-    </div>
+  for (const section of model.sections) {
+    emitSectionBlocks(section, blocks, model.lang, template, tokens, bulletOpts)
+  }
+
+  const measureKey = [
+    model.templateId,
+    model.documentTitle,
+    model.fontFamily,
+    model.lang,
+    model.header.name,
+    model.header.headline,
+    model.header.summaryItems.length,
+    JSON.stringify(model.header.summaryItems.map((b) => b.text)),
+    JSON.stringify(
+      model.sections.map((s) => {
+        if (s.variant === 'entries') {
+          return [s.id, s.title, s.entries.map((e) => [e.id, e.title, e.subtitle, e.bulletItems.map((b) => b.text), e.keywords])]
+        }
+        if (s.variant === 'skills') {
+          return [s.id, s.title, s.skills.map((k) => [k.id, k.name, k.keywords])]
+        }
+        if (s.variant === 'certificates') {
+          return [s.id, s.title, s.certificates.map((c) => [c.id, c.name, c.issuer, c.date])]
+        }
+        if (s.variant === 'awards') {
+          return [s.id, s.title, s.awards.map((a) => [a.id, a.name, a.awarder, a.bulletItems.map((b) => b.text)])]
+        }
+        return [s.id, s.title, s.rows.map((r) => [r.id, r.label, r.value])]
+      }),
+    ),
+    tokens.font.body,
+    tokens.lineHeight,
+    tokens.sectionGap,
+    tokens.entryGap,
+    tokens.bulletMarginBottom,
+    tokens.page.marginPx,
+  ].join('|')
+
+  return (
+    <PaginatedPaper
+      fontFamily={model.fontFamily}
+      color={template.colors.body}
+      fontSize={tokens.font.body}
+      lineHeight={tokens.lineHeight}
+      page={tokens.page}
+      continuationPaddingTop={tokens.continuationPaddingTop}
+      ruleLightColor={template.colors.ruleLight}
+      templateId={model.templateId}
+      measureKey={measureKey}
+      printMode={printMode}
+      onMetricsChange={onMetricsChange}
+    >
+      {blocks}
+    </PaginatedPaper>
   )
 }

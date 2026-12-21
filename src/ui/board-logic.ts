@@ -68,9 +68,12 @@ export function derivePrimaryAction(job: JobRecord): DecoratedJobRow['primaryAct
   return { kind: 'tailor_resume', label: '定制简历' }
 }
 
+export type JobSortMode = 'priority' | 'verified_at'
+
 export function decorateAndSortJobs(
   jobs: readonly JobRecord[],
   todayIso: string = getLocalTodayIso(),
+  sortMode: JobSortMode = 'priority',
 ): DecoratedJobRow[] {
   const todayMs = parseIsoDay(todayIso) ?? Date.UTC(2026, 0, 1)
   const sevenDaysMs = todayMs + 7 * 86_400_000
@@ -86,16 +89,16 @@ export function decorateAndSortJobs(
   const decorated: DecoratedJobRow[] = unique.map((job) => {
     const isTerminal = TERMINAL_STAGES.has(job.stage)
     const isUnapplied = job.stage === 'exploring' || job.stage === 'preparing'
-    const isOpen = job.availability !== 'closed'
+    const isClosed = job.availability === 'closed'
     const followUpMs = parseIsoDay(job.follow_up_on)
     const deadlineMs = parseIsoDay(job.deadline)
 
     let badge: JobReminderBadge = null
     let badgeLabel: string | null = null
-    let priorityRank = isTerminal ? 5 : job.followed ? 3 : 4
+    let priorityRank = isTerminal ? 5 : isClosed ? 6 : job.followed ? 3 : 4
 
-    if (!isTerminal) {
-      if (isUnapplied && isOpen && deadlineMs !== null && deadlineMs >= todayMs && deadlineMs <= sevenDaysMs) {
+    if (!isTerminal && !isClosed) {
+      if (isUnapplied && deadlineMs !== null && deadlineMs >= todayMs && deadlineMs <= sevenDaysMs) {
         badge = 'closing_soon'
         badgeLabel = '7天内截止'
         priorityRank = 0
@@ -103,7 +106,7 @@ export function decorateAndSortJobs(
         badge = 'due_follow_up'
         badgeLabel = '跟进到期'
         priorityRank = 1
-      } else if (isUnapplied && isOpen && deadlineMs !== null && deadlineMs < todayMs) {
+      } else if (isUnapplied && deadlineMs !== null && deadlineMs < todayMs) {
         badge = 'overdue_review'
         badgeLabel = '待复核'
         priorityRank = 2
@@ -120,6 +123,13 @@ export function decorateAndSortJobs(
   })
 
   return decorated.sort((a, b) => {
+    if (sortMode === 'verified_at') {
+      const av = a.job.verified_at || ''
+      const bv = b.job.verified_at || ''
+      if (av !== bv) return bv.localeCompare(av)
+      if (a.priorityRank !== b.priorityRank) return a.priorityRank - b.priorityRank
+      return a.job.company.localeCompare(b.job.company) || a.job.role.localeCompare(b.job.role)
+    }
     if (a.priorityRank !== b.priorityRank) return a.priorityRank - b.priorityRank
     const ad = a.job.deadline || '9999-99-99'
     const bd = b.job.deadline || '9999-99-99'

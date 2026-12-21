@@ -1,6 +1,6 @@
 {
   "name": "career-compass",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Cross-agent career exploration, campus recruitment tracking, and evidence-linked resume workbench (Agent Skill + stdio MCP + local browser UI + DSH Desktop native plugin).",
   "type": "module",
   "license": "MIT",

@@ -9,6 +9,38 @@ import { ResumePreviewView } from '../ui/ResumePreviewView.tsx'
 
 type ActiveTab = 'jobs' | 'resume'
 
+interface WorkspaceResumeItem {
+  readonly path: string
+  readonly kind: 'draft' | 'archived'
+  readonly label: string
+  readonly sublabel: string
+  readonly updatedAt: number
+}
+
+function readInitialRoute(): { tab: ActiveTab; resume: string } {
+  if (typeof window === 'undefined') return { tab: 'jobs', resume: '' }
+  const params = new URLSearchParams(window.location.search)
+  const resume = params.get('resume')?.trim() ?? ''
+  if (resume) return { tab: 'resume', resume }
+  const tabParam = params.get('tab')?.trim().toLowerCase() ?? ''
+  if (tabParam === 'resume') return { tab: 'resume', resume: '' }
+  return { tab: 'jobs', resume: '' }
+}
+
+function synthesizeResumeItems(paths: readonly string[]): WorkspaceResumeItem[] {
+  return paths.map((path) => {
+    const isArchived = path.startsWith('career/applications/')
+    const fallback = path.split('/').pop()?.replace(/\.resume\.ya?ml$/i, '') ?? path
+    return {
+      path,
+      kind: isArchived ? 'archived' : 'draft',
+      label: fallback,
+      sublabel: isArchived ? (path.split('/')[2] ?? '已投归档') : '简历草稿',
+      updatedAt: 0,
+    }
+  })
+}
+
 function createWebAdapter(options: {
   onOpenDocument: (relPath: string) => void
   onChangeSubscribe: (listener: () => void) => () => void
@@ -83,10 +115,11 @@ function createWebAdapter(options: {
 }
 
 export function WorkbenchApp(): ReactNode {
-  const [tab, setTab] = useState<ActiveTab>('jobs')
+  const [initialRoute] = useState(() => readInitialRoute())
+  const [tab, setTab] = useState<ActiveTab>(initialRoute.tab)
   const [workspaceRoot, setWorkspaceRoot] = useState('')
-  const [resumes, setResumes] = useState<string[]>([])
-  const [selectedResume, setSelectedResume] = useState<string>('')
+  const [resumeItems, setResumeItems] = useState<WorkspaceResumeItem[]>([])
+  const [selectedResume, setSelectedResume] = useState<string>(initialRoute.resume)
   const [resumeBytes, setResumeBytes] = useState<Uint8Array | null>(null)
   const [modalDoc, setModalDoc] = useState<{ relPath: string; title: string; content: string } | null>(
     null,
@@ -114,11 +147,39 @@ export function WorkbenchApp(): ReactNode {
   const loadWorkspace = useCallback(async () => {
     const res = await fetch('/api/workspace')
     if (!res.ok) return
-    const data = (await res.json()) as { workspaceRoot: string; resumes: string[] }
+    const data = (await res.json()) as {
+      workspaceRoot: string
+      resumes: string[]
+      resumeItems?: WorkspaceResumeItem[]
+    }
+    const items = Array.isArray(data.resumeItems)
+      ? data.resumeItems
+      : synthesizeResumeItems(data.resumes ?? [])
     setWorkspaceRoot(data.workspaceRoot)
-    setResumes(data.resumes)
-    setSelectedResume((prev) => prev || data.resumes[0] || '')
+    setResumeItems(items)
+    setSelectedResume((prev) => prev || items[0]?.path || '')
   }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return
+    const url = new URL(window.location.href)
+    if (tab === 'resume' && selectedResume) {
+      url.searchParams.set('resume', selectedResume)
+      url.searchParams.delete('tab')
+    } else if (tab === 'resume') {
+      url.searchParams.set('tab', 'resume')
+      url.searchParams.delete('resume')
+    } else {
+      url.searchParams.delete('resume')
+      url.searchParams.delete('tab')
+    }
+    const nextSearch = url.searchParams.toString()
+    const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(null, '', nextUrl)
+    }
+  }, [tab, selectedResume])
 
   useEffect(() => {
     void loadWorkspace()
@@ -189,6 +250,8 @@ export function WorkbenchApp(): ReactNode {
     })
   }, [loadSelectedResume, onChangeSubscribe])
 
+  const draftItems = useMemo(() => resumeItems.filter((i) => i.kind === 'draft'), [resumeItems])
+  const archivedItems = useMemo(() => resumeItems.filter((i) => i.kind === 'archived'), [resumeItems])
   const workspaceName = workspaceRoot ? workspaceRoot.split(/[\\/]/).pop() ?? workspaceRoot : '本地工作区'
 
   return (
@@ -213,37 +276,107 @@ export function WorkbenchApp(): ReactNode {
           >
             简历预览
           </button>
-          {tab === 'resume' && resumes.length > 0 && (
-            <select
-              aria-label="选择简历文件"
-              className="dsh-career-select"
-              value={selectedResume}
-              onChange={(e) => setSelectedResume(e.target.value)}
-            >
-              {resumes.map((path) => (
-                <option key={path} value={path}>
-                  {path.replace(/^career\//, '')}
-                </option>
-              ))}
-            </select>
-          )}
         </div>
       </header>
 
       <main className="cc-web-main">
         {tab === 'jobs' ? (
           <JobsBoard adapter={adapter} />
-        ) : selectedResume ? (
-          <ResumePreviewView
-            resumeRelPath={selectedResume}
-            rawBytes={resumeBytes}
-            adapter={adapter}
-          />
         ) : (
-          <div className="dsh-career-root dsh-career-empty">
-            <div className="dsh-career-empty-title">暂无简历文件</div>
-            <div className="dsh-career-empty-sub">
-              在 <code>career/resumes/</code> 中生成 <code>.resume.yml</code> 后将自动出现在这里。
+          <div className="cc-web-resume-layout">
+            {resumeItems.length > 0 && (
+              <>
+                <div className="cc-resume-mobile-bar">
+                  <select
+                    aria-label="选择简历文件"
+                    className="dsh-career-select"
+                    value={selectedResume}
+                    onChange={(e) => setSelectedResume(e.target.value)}
+                  >
+                    {draftItems.length > 0 && (
+                      <optgroup label="简历草稿">
+                        {draftItems.map((item) => (
+                          <option key={item.path} value={item.path}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {archivedItems.length > 0 && (
+                      <optgroup label="已投归档">
+                        {archivedItems.map((item) => (
+                          <option key={item.path} value={item.path}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+
+                <aside className="cc-resume-sidebar" data-testid="resume-sidebar" aria-label="简历列表">
+                  {draftItems.length > 0 && (
+                    <div className="cc-resume-group">
+                      <div className="cc-resume-group-title">简历草稿</div>
+                      {draftItems.map((item) => {
+                        const active = item.path === selectedResume
+                        return (
+                          <button
+                            key={item.path}
+                            type="button"
+                            className={`cc-resume-item${active ? ' is-active' : ''}`}
+                            aria-current={active ? 'true' : undefined}
+                            title={item.path}
+                            onClick={() => setSelectedResume(item.path)}
+                          >
+                            <span className="cc-resume-item-label">{item.label}</span>
+                            <span className="cc-resume-item-sub">{item.sublabel}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {archivedItems.length > 0 && (
+                    <div className="cc-resume-group">
+                      <div className="cc-resume-group-title">已投归档</div>
+                      {archivedItems.map((item) => {
+                        const active = item.path === selectedResume
+                        return (
+                          <button
+                            key={item.path}
+                            type="button"
+                            className={`cc-resume-item${active ? ' is-active' : ''}`}
+                            aria-current={active ? 'true' : undefined}
+                            title={item.path}
+                            onClick={() => setSelectedResume(item.path)}
+                          >
+                            <span className="cc-resume-item-label">{item.label}</span>
+                            <span className="cc-resume-item-sub">{item.sublabel}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </aside>
+              </>
+            )}
+
+            <div className="cc-resume-stage">
+              {selectedResume ? (
+                <ResumePreviewView
+                  resumeRelPath={selectedResume}
+                  rawBytes={resumeBytes}
+                  adapter={adapter}
+                />
+              ) : (
+                <div className="dsh-career-root dsh-career-empty">
+                  <div className="dsh-career-empty-title">暂无简历文件</div>
+                  <div className="dsh-career-empty-sub">
+                    在 <code>career/resumes/</code> 中生成 <code>.resume.yml</code> 后将自动出现在这里。
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
