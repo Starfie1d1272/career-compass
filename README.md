@@ -43,7 +43,7 @@
 
 直接把下面这段话发给当前 Agent，它会自动完成 Skill 安装、工作区初始化并拉起本地浏览器工作台（无需手改 JSON、无需配置 MCP）：
 
-> **“帮我安装 https://github.com/Starfie1d1272/career-compass（用 `npx skills add Starfie1d1272/career-compass` 加载 `career` skill），在当前目录拉起 `career-compass ui --port 4317` 并把地址发给我，然后陪我梳理第一段经历。”**
+> **“帮我安装 https://github.com/Starfie1d1272/career-compass（用 `npx skills add Starfie1d1272/career-compass` 加载 `career` skill），在当前目录用 `npx -y github:Starfie1d1272/career-compass ui --port 4317` 拉起浏览器工作台并把地址发给我，然后陪我梳理第一段经历。”**
 
 <details>
 <summary>进阶 / 手动一行命令（可选配置原生 MCP）</summary>
@@ -52,14 +52,15 @@
 # 1. 一键安装 Skill（支持 70+ Agent：Antigravity / Codex / Qoder / Claude Code / Cursor 等）
 npx skills add Starfie1d1272/career-compass
 
-# 2. （可选）配置原生 MCP，不配也可直接走 CLI 兜底（career-compass exec <tool_name>）
+# 2. （可选）全局安装 CLI 后配置原生 MCP；不配也可直接用 npx -y github:Starfie1d1272/career-compass exec 兜底
+npm i -g github:Starfie1d1272/career-compass
 claude mcp add career-compass -- career-compass mcp --workspace "$(pwd)"   # Claude Code
 codex mcp add career-compass -- career-compass mcp --workspace "$(pwd)"    # Codex
-career-compass setup --agent antigravity --workspace "$(pwd)"              # Antigravity（自动写配置）
-career-compass setup --agent cursor --workspace "$(pwd)"                   # Cursor（自动写配置）
+career-compass setup --agent antigravity --workspace "$(pwd)"              # Antigravity（自动写绝对路径）
+career-compass setup --agent cursor --workspace "$(pwd)"                   # Cursor（自动写绝对路径）
 
 # 3. 启动本地浏览器工作台（原生 window.print() 保存 PDF，SSE 实时同步）
-career-compass ui --workspace "$(pwd)" --port 4317
+npx -y github:Starfie1d1272/career-compass ui --workspace "$(pwd)" --port 4317
 ```
 
 </details>

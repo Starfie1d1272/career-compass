@@ -45,12 +45,12 @@ description: 协助学生从个人真实经历探索校招/实习岗位、比较
 
 ## 写入工具速查
 
-**调用方式**：当前环境已挂载 MCP 工具时优先直接调用 Tool；未配置 MCP 时无需重启或改配置，直接通过终端调用 CLI 兜底：
+**调用方式**：当前环境已挂载 MCP 工具时优先直接调用 Tool；未配置 MCP 时无需重启或改配置，直接通过终端调用 CLI 兜底（若 `career-compass` 未在 PATH 中，改用 `npx -y github:Starfie1d1272/career-compass exec ...`）：
 
 ```bash
 career-compass exec <tool_name> --workspace . --json '<JSON>'
-# 长文本（如 JD 原文、简历 claims）建议走 --stdin：
-# printf '%s' '<JSON>' | career-compass exec <tool_name> --workspace . --stdin
+# 未全局安装时：
+# npx -y github:Starfie1d1272/career-compass exec <tool_name> --workspace . --stdin
 ```
 
 - `career_upsert_job`：保存/更新岗位与 JD 档案，同名缺标识返回 `possible_duplicate`；`stage="applied"` 时自动走归档流程。
