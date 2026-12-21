@@ -4,6 +4,7 @@ import type { ApplicationSummaryItem } from '../core/applications.ts'
 import type { JobStage } from '../core/job-types.ts'
 import type { CareerUiAdapter } from '../ui/adapter.ts'
 import { JobsBoard } from '../ui/JobsBoard.tsx'
+import { extractMarkdownTitle, MarkdownReader } from '../ui/MarkdownReader.tsx'
 import { ResumePreviewView } from '../ui/ResumePreviewView.tsx'
 
 type ActiveTab = 'jobs' | 'resume'
@@ -81,13 +82,15 @@ function createWebAdapter(options: {
   }
 }
 
-function WorkbenchApp(): ReactNode {
+export function WorkbenchApp(): ReactNode {
   const [tab, setTab] = useState<ActiveTab>('jobs')
   const [workspaceRoot, setWorkspaceRoot] = useState('')
   const [resumes, setResumes] = useState<string[]>([])
   const [selectedResume, setSelectedResume] = useState<string>('')
   const [resumeBytes, setResumeBytes] = useState<Uint8Array | null>(null)
-  const [modalDoc, setModalDoc] = useState<{ title: string; content: string } | null>(null)
+  const [modalDoc, setModalDoc] = useState<{ relPath: string; title: string; content: string } | null>(
+    null,
+  )
   const [sseListeners] = useState(() => new Set<() => void>())
 
   const onChangeSubscribe = useCallback(
@@ -131,9 +134,35 @@ function WorkbenchApp(): ReactNode {
       return
     }
     const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}`)
-    const content = res.ok ? await res.text() : `未能打开文件：${relPath}`
-    setModalDoc({ title: relPath, content })
+    const fallbackName = relPath.split(/[\\/]/).pop() ?? relPath
+    const content = res.ok ? await res.text() : `未能打开文件：${fallbackName}`
+    const title = res.ok ? extractMarkdownTitle(content, fallbackName) : fallbackName
+    setModalDoc({ relPath, title, content })
   }, [])
+
+  // Keep open dossier reader synced with SSE updates and allow Escape to close
+  useEffect(() => {
+    if (!modalDoc) return
+    const targetPath = modalDoc.relPath
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalDoc(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    const unsubscribe = onChangeSubscribe(() => {
+      void (async () => {
+        const res = await fetch(`/api/file?path=${encodeURIComponent(targetPath)}`)
+        if (!res.ok) return
+        const content = await res.text()
+        const fallbackName = targetPath.split(/[\\/]/).pop() ?? targetPath
+        const title = extractMarkdownTitle(content, fallbackName)
+        setModalDoc((prev) => (prev?.relPath === targetPath ? { relPath: targetPath, title, content } : prev))
+      })()
+    })
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      unsubscribe()
+    }
+  }, [modalDoc?.relPath, onChangeSubscribe])
 
   const adapter = useMemo(
     () =>
@@ -222,14 +251,23 @@ function WorkbenchApp(): ReactNode {
 
       {modalDoc && (
         <div className="cc-web-modal-backdrop" onClick={() => setModalDoc(null)}>
-          <div className="cc-web-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="cc-web-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={modalDoc.title}
+            data-testid="dossier-reader-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="dsh-career-toolbar">
               <strong className="dsh-career-title">{modalDoc.title}</strong>
               <button type="button" className="dsh-career-btn" onClick={() => setModalDoc(null)}>
                 关闭
               </button>
             </div>
-            <pre className="cc-web-modal-body">{modalDoc.content}</pre>
+            <div className="cc-web-modal-body">
+              <MarkdownReader content={modalDoc.content} />
+            </div>
           </div>
         </div>
       )}
@@ -237,7 +275,7 @@ function WorkbenchApp(): ReactNode {
   )
 }
 
-const mount = document.getElementById('root')
+const mount = typeof document !== 'undefined' ? document.getElementById('root') : null
 if (mount) {
   createRoot(mount).render(createElement(WorkbenchApp))
 }

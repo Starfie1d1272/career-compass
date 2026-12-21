@@ -104,12 +104,17 @@ export async function createWebWorkbenchServer(
   const assetsDir = options.assetsDir ?? defaultAssetsDir()
 
   const sseClients = new Set<ServerResponse>()
-  const watchers: FSWatcher[] = []
+  const watchedDirs = new Map<string, FSWatcher>()
+  let closed = false
+  let syncing = false
+  let syncPending = false
   let debounceTimer: NodeJS.Timeout | null = null
 
   const broadcastChange = () => {
+    if (closed) return
     if (debounceTimer) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
+      if (closed) return
       const msg = `event: change\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`
       for (const client of sseClients) {
         try {
@@ -121,30 +126,107 @@ export async function createWebWorkbenchServer(
     }, 120)
   }
 
-  const startWatchers = async () => {
-    const paths = careerPaths(workspaceRoot)
-    const dirsToWatch = [
-      paths.careerDir,
-      paths.jobsDir,
-      paths.dossiersDir,
-      paths.resumesDir,
-      paths.experiencesDir,
-      paths.applicationsDir,
-    ]
-    for (const dir of dirsToWatch) {
-      if (!(await exists(dir))) continue
-      try {
-        const w = watch(dir, { persistent: false }, () => broadcastChange())
-        w.on('error', () => {
-          // Ignore watcher errors on transient directories
-        })
-        watchers.push(w)
-      } catch {
-        // Best-effort directory watching
+  const attachWatcher = (dir: string, recursive: boolean, onEvent: (filename?: string) => void) => {
+    if (watchedDirs.has(dir) || closed) return
+    try {
+      const w = recursive
+        ? watch(dir, { persistent: false, recursive: true }, (_event, filename) => {
+            onEvent(filename ? String(filename) : undefined)
+          })
+        : watch(dir, { persistent: false }, (_event, filename) => {
+            onEvent(filename ? String(filename) : undefined)
+          })
+      w.on('error', () => {
+        try {
+          w.close()
+        } catch {
+          // ignore
+        }
+        watchedDirs.delete(dir)
+      })
+      watchedDirs.set(dir, w)
+    } catch {
+      if (recursive) {
+        // Fallback when platform does not support recursive fs.watch
+        attachWatcher(dir, false, onEvent)
       }
     }
   }
-  await startWatchers()
+
+  const syncWatchers = async () => {
+    if (closed) return
+    if (syncing) {
+      syncPending = true
+      return
+    }
+    syncing = true
+    try {
+      do {
+        syncPending = false
+        if (closed) return
+
+        // Prune watchers for directories that were removed
+        for (const [dir, w] of watchedDirs) {
+          if (dir === workspaceRoot) continue
+          if (!(await exists(dir))) {
+            try {
+              w.close()
+            } catch {
+              // ignore
+            }
+            watchedDirs.delete(dir)
+          }
+        }
+
+        // Always watch workspace root so creating `career/` in an empty workspace is detected
+        attachWatcher(workspaceRoot, false, (filename) => {
+          if (
+            !filename ||
+            filename === 'career' ||
+            filename.startsWith('career/') ||
+            filename.startsWith('career\\')
+          ) {
+            void syncWatchers()
+            broadcastChange()
+          }
+        })
+
+        const paths = careerPaths(workspaceRoot)
+        const dirsToWatch: Array<{ dir: string; recursive: boolean }> = [
+          { dir: paths.careerDir, recursive: true },
+          { dir: paths.jobsDir, recursive: false },
+          { dir: paths.dossiersDir, recursive: false },
+          { dir: paths.resumesDir, recursive: false },
+          { dir: paths.experiencesDir, recursive: false },
+          { dir: paths.applicationsDir, recursive: false },
+        ]
+
+        if (await exists(paths.applicationsDir)) {
+          try {
+            const entries = await readdir(paths.applicationsDir, { withFileTypes: true })
+            for (const entry of entries) {
+              if (entry.isDirectory() && !entry.name.startsWith('.tmp-')) {
+                dirsToWatch.push({ dir: join(paths.applicationsDir, entry.name), recursive: false })
+              }
+            }
+          } catch {
+            // ignore transient directory read failures
+          }
+        }
+
+        for (const { dir, recursive } of dirsToWatch) {
+          if (!(await exists(dir))) continue
+          attachWatcher(dir, recursive, () => {
+            void syncWatchers()
+            broadcastChange()
+          })
+        }
+      } while (syncPending && !closed)
+    } finally {
+      syncing = false
+    }
+  }
+  await syncWatchers()
 
   const server = createServer(async (req, res) => {
     const urlObj = new URL(req.url ?? '/', `http://${host}`)
@@ -228,6 +310,7 @@ export async function createWebWorkbenchServer(
         const rawCommand = typeof body.command === 'string' ? body.command : ''
         const cleaned = rawCommand.replace(/^\/career\s+/, '')
         const result = await executeCareerCommand(workspaceRoot, cleaned)
+        void syncWatchers()
         broadcastChange()
         sendJson(res, result.kind === 'success' ? 200 : 400, result)
         return
@@ -276,14 +359,16 @@ export async function createWebWorkbenchServer(
     port: actualPort,
     url,
     async close() {
+      closed = true
       if (debounceTimer) clearTimeout(debounceTimer)
-      for (const w of watchers) {
+      for (const w of watchedDirs.values()) {
         try {
           w.close()
         } catch {
           // ignore
         }
       }
+      watchedDirs.clear()
       for (const client of sseClients) {
         try {
           client.end()

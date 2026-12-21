@@ -31,8 +31,8 @@ description: 协助学生从个人真实经历探索校招/实习岗位、比较
 
 ## 事实与证据边界
 
-1. **零虚构**：不能编造经历、指标、基线、团队规模或不存在的岗位。无依据的说法从简历正文删除或改写，并放入 `excluded` 说明原因。
-2. **证据校验分工**：调用 `career_validate_resume` 时**只传原句 `text`、可选 `itemName`/`sectionId`、非空来源 `{id, quote}` 与 `excluded`**。不得自行生成 `resume_sha256` 或 JSON Pointer。
+1. **零虚构**：不能编造经历、指标、基线、团队规模或不存在的岗位。缺少具体数字或细节时，直接在对话中追问用户补全；用户未提供时按已确认事实如实撰写，不再要求生成 `excluded` 列表。
+2. **证据校验分工**：调用 `career_validate_resume` 时**只传原句 `text`、可选 `itemName`/`sectionId` 与非空来源 `{id, quote}`**。不得自行生成 `resume_sha256` 或 JSON Pointer。
 3. **复查失败不标关闭**：网页不可达、需登录或空壳时，设 `verification_failed: true`，保留旧原文与上次核验日 `verified_at`，不能解释为岗位关闭。
 4. **一次完成投递记录**：用户明确说“刚投了”即调用 `career_record_application`，不弹窗、不强求 PDF、不先要求进入准备阶段。缺历史简历时标为未知或当时草稿，不用后续草稿补造。
 

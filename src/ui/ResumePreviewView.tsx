@@ -38,6 +38,26 @@ export function deriveEvidenceRelPath(resumePath: string): string | null {
   return null
 }
 
+function extractExperienceTitle(markdown: string | null | undefined, fallbackId: string): string {
+  if (markdown) {
+    const fmMatch = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+    if (fmMatch) {
+      const titleMatch = fmMatch[1].match(/^\s*title\s*:\s*(.+?)\s*$/m)
+      if (titleMatch) {
+        let title = titleMatch[1].trim()
+        if (
+          (title.startsWith('"') && title.endsWith('"')) ||
+          (title.startsWith("'") && title.endsWith("'"))
+        ) {
+          title = title.slice(1, -1).trim()
+        }
+        if (title) return title
+      }
+    }
+  }
+  return `${fallbackId}.md`
+}
+
 function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
@@ -97,7 +117,6 @@ export function ResumePreviewView({
   const [expCache, setExpCache] = useState<Record<string, string | null>>({})
   const [activePointer, setActivePointer] = useState<string | null>(null)
   const [activeText, setActiveText] = useState<string>('')
-  const [excludedOpen, setExcludedOpen] = useState(false)
   const [printNotice, setPrintNotice] = useState<string | null>(null)
 
   const rawYaml = useMemo(() => {
@@ -169,9 +188,10 @@ export function ResumePreviewView({
     }
   }, [evidenceRaw, yamlHash])
 
-  // P0 #3: For current drafts (non-archived), re-check whether referenced experience quotes still match
+  // Load referenced experience markdown so frontmatter titles resolve in both modes;
+  // drift warnings are still restricted to live drafts below (never archived snapshots).
   useEffect(() => {
-    if (isArchived || evidenceState.status !== 'valid' || !evidenceState.file) return
+    if (evidenceState.status !== 'valid' || !evidenceState.file) return
     const sourceIds = new Set<string>()
     for (const claim of evidenceState.file.claims ?? []) {
       for (const src of claim.sources ?? []) {
@@ -218,12 +238,13 @@ export function ResumePreviewView({
         for (const src of sources) {
           if (!(src.id in expCache)) continue
           const expText = expCache[src.id]
+          const expLabel = extractExperienceTitle(expText, src.id)
           if (expText === null) {
-            driftReason = `经历源文件 experiences/${src.id}.md 已缺失，请重新核验。`
+            driftReason = `经历源文件「${expLabel}」已缺失，请重新核验。`
             break
           }
           if (!normalizeWhitespace(expText).includes(normalizeWhitespace(src.quote))) {
-            driftReason = `原经历摘录已变化（experiences/${src.id}.md），请重新核验。`
+            driftReason = `原经历摘录已变化（${expLabel}），请重新核验。`
             break
           }
         }
@@ -265,7 +286,6 @@ export function ResumePreviewView({
     )
   }
 
-  const excludedItems = evidenceState.status === 'valid' ? (evidenceState.file?.excluded ?? []) : []
   const driftMessage = activePointer ? driftedPointers.get(activePointer) : undefined
 
   const handlePrint = () => {
@@ -308,35 +328,16 @@ export function ResumePreviewView({
 
       {printNotice && <div className="dsh-career-notice">{printNotice}</div>}
 
-      {excludedItems.length > 0 && (
-        <div className="dsh-career-excluded" data-testid="excluded-claims-bar">
-          <button
-            type="button"
-            className="dsh-career-excluded-toggle"
-            onClick={() => setExcludedOpen((v) => !v)}
-            aria-expanded={excludedOpen}
-          >
-            <span>{excludedOpen ? '▾' : '▸'} 因缺少依据未采用（{excludedItems.length} 条）</span>
-          </button>
-          {excludedOpen && (
-            <ul className="dsh-career-excluded-list">
-              {excludedItems.map((item, idx) => (
-                <li key={idx}>
-                  <strong>{item.text}</strong>
-                  <span className="dsh-career-meta"> — {item.reason}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
       {activePointer && (
         <div className="dsh-career-evidence-drawer" data-testid="evidence-detail-drawer">
           <div className="dsh-career-evidence-head">
-            <span>
-              证据定位 <code>{activePointer}</code>
-            </span>
+            <strong className="dsh-career-evidence-title">
+              {selectedClaim && selectedClaim.sources.length === 1
+                ? extractExperienceTitle(expCache[selectedClaim.sources[0].id], selectedClaim.sources[0].id)
+                : selectedClaim && selectedClaim.sources.length > 1
+                  ? '经历原文出处'
+                  : '原文出处'}
+            </strong>
             <button type="button" className="dsh-career-link" onClick={() => setActivePointer(null)}>
               关闭
             </button>
@@ -345,7 +346,11 @@ export function ResumePreviewView({
             <div>
               {selectedClaim.sources.map((src, i) => (
                 <div key={i} className="dsh-career-quote">
-                  <div className="dsh-career-meta">来源：experiences/{src.id}.md</div>
+                  {selectedClaim.sources.length > 1 && (
+                    <div className="dsh-career-meta">
+                      {extractExperienceTitle(expCache[src.id], src.id)}
+                    </div>
+                  )}
                   <blockquote>{src.quote ? `“${src.quote}”` : '（摘录为空）'}</blockquote>
                 </div>
               ))}

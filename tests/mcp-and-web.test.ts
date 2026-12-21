@@ -106,4 +106,58 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
       await handle.close()
     }
   })
+
+  it('watches empty workspace cold start and emits SSE change when career/ is created later', async () => {
+    const emptyRoot = await mkdtemp(join(tmpdir(), 'career-compass-cold-'))
+    const handle = await createWebWorkbenchServer({ workspaceRoot: emptyRoot, port: 0 })
+    const sseController = new AbortController()
+
+    try {
+      const sseRes = await fetch(`${handle.url}/api/events`, { signal: sseController.signal })
+      expect(sseRes.status).toBe(200)
+      const reader = sseRes.body!.getReader()
+      const decoder = new TextDecoder()
+
+      // Consume initial comment chunk
+      await reader.read()
+
+      // Trigger first career/ creation on the empty workspace via MCP
+      await handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 42,
+          method: 'tools/call',
+          params: {
+            name: 'career_upsert_job',
+            arguments: { company: '冷启动测试', batch: '2027秋招', role: '后端工程师' },
+          },
+        },
+        emptyRoot,
+      )
+
+      const waitForChange = async (): Promise<string> => {
+        let buffer = ''
+        const deadline = Date.now() + 4000
+        while (Date.now() < deadline) {
+          const timeoutPromise = new Promise<{ done: true; value: undefined }>((resolve) =>
+            setTimeout(() => resolve({ done: true, value: undefined }), Math.max(50, deadline - Date.now())),
+          )
+          const chunk = await Promise.race([reader.read(), timeoutPromise])
+          if (chunk.value) {
+            buffer += decoder.decode(chunk.value, { stream: true })
+            if (buffer.includes('event: change')) return buffer
+          }
+          if (chunk.done) break
+        }
+        return buffer
+      }
+
+      const payload = await waitForChange()
+      expect(payload).toContain('event: change')
+    } finally {
+      sseController.abort()
+      await handle.close()
+      await rm(emptyRoot, { recursive: true, force: true })
+    }
+  })
 })

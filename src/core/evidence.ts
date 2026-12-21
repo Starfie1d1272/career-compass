@@ -59,7 +59,7 @@ export interface EvidenceFile {
   readonly resume_sha256: string
   readonly generated_at: string
   readonly claims: readonly ResolvedEvidenceClaim[]
-  readonly excluded: readonly ExcludedClaimInput[]
+  readonly excluded?: readonly ExcludedClaimInput[]
   readonly needs_review: readonly EvidenceNeedsReviewItem[]
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { parseCsvObjects } from '../core/csv.ts'
 import { jobFromCsvRow, type JobRecord, type JobStage } from '../core/job-types.ts'
 import type { ApplicationSummaryItem } from '../core/applications.ts'
@@ -27,13 +27,17 @@ export function JobsBoard({ adapter }: JobsBoardProps): ReactNode {
   const [pendingKeys, setPendingKeys] = useState<Record<string, boolean>>({})
   const [statusNotice, setStatusNotice] = useState<string | null>(null)
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null)
+  const expandedKeyRef = useRef<string | null>(null)
+  const loadSeqRef = useRef(0)
 
   const jobsCsvPath = 'career/jobs/jobs.csv'
 
   const loadJobs = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     setError(null)
     try {
       const text = await adapter.readText(jobsCsvPath)
+      if (seq !== loadSeqRef.current) return
       if (!text) {
         setJobs([])
       } else {
@@ -42,10 +46,27 @@ export function JobsBoard({ adapter }: JobsBoardProps): ReactNode {
           .filter((j) => j.job_key.length > 0)
         setJobs(parsed)
       }
+
+      const currentExpanded = expandedKeyRef.current
+      if (currentExpanded) {
+        const [dossierText, apps] = await Promise.all([
+          adapter.readText(`career/jobs/dossiers/${currentExpanded}.md`),
+          adapter.listApplications(currentExpanded),
+        ])
+        if (seq !== loadSeqRef.current) return
+        setDossierCache({ [currentExpanded]: dossierText ?? '暂无原文档案。' })
+        setLatestAppCache({ [currentExpanded]: apps[0] ?? null })
+      } else {
+        setDossierCache({})
+        setLatestAppCache({})
+      }
     } catch (err) {
+      if (seq !== loadSeqRef.current) return
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) {
+        setLoading(false)
+      }
     }
   }, [adapter])
 
@@ -97,19 +118,26 @@ export function JobsBoard({ adapter }: JobsBoardProps): ReactNode {
   const toggleExpand = useCallback(
     async (jobKey: string) => {
       if (expandedKey === jobKey) {
+        expandedKeyRef.current = null
         setExpandedKey(null)
         return
       }
+      expandedKeyRef.current = jobKey
       setExpandedKey(jobKey)
-      if (!(jobKey in dossierCache)) {
-        const text = await adapter.readText(`career/jobs/dossiers/${jobKey}.md`)
+      const needDossier = !(jobKey in dossierCache)
+      const needApps = !(jobKey in latestAppCache)
+      if (!needDossier && !needApps) return
+      const [dossierText, apps] = await Promise.all([
+        needDossier ? adapter.readText(`career/jobs/dossiers/${jobKey}.md`) : Promise.resolve(undefined),
+        needApps ? adapter.listApplications(jobKey) : Promise.resolve(undefined),
+      ])
+      if (needDossier) {
         setDossierCache((prev) => ({
           ...prev,
-          [jobKey]: text ?? '暂无原文档案。',
+          [jobKey]: dossierText ?? '暂无原文档案。',
         }))
       }
-      if (!(jobKey in latestAppCache)) {
-        const apps = await adapter.listApplications(jobKey)
+      if (needApps && apps) {
         setLatestAppCache((prev) => ({
           ...prev,
           [jobKey]: apps[0] ?? null,

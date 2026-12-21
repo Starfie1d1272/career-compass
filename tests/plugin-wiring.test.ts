@@ -16,6 +16,10 @@ import {
   ResumePreview,
   sha256HexClient,
 } from '../src/dsh/client/index.ts'
+import { JobsBoard } from '../src/ui/JobsBoard.tsx'
+import { MarkdownReader } from '../src/ui/MarkdownReader.tsx'
+import type { ApplicationSummaryItem } from '../src/core/applications.ts'
+import type { CareerUiAdapter } from '../src/ui/adapter.ts'
 import type { ClientContext, HostContext, SidebarRightTabDefinition, SkillProvider } from '../src/dsh/types.ts'
 
 describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', () => {
@@ -227,7 +231,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     await waitFor(() => expect(recheckBtn.disabled).toBe(false))
   })
 
-  it('ResumePreview reads raw evidence bytes, warns on drifted quote for drafts, ignores drift for archived snapshots, and uses updated excluded copy', async () => {
+  it('ResumePreview hides excluded banner, shows experience title without JSON Pointer or loud badge, warns on draft drift, and freezes archived snapshots', async () => {
     const validYaml = `schema:\n  version: "1.0"\ndocument:\n  title: 测试简历\n  language: zh-hans\nbasics:\n  name: 林晓\nsections:\n  - id: projects\n    type: projects\n    items:\n      - name: 观测数据清理\n        startDate: "2025-09"\n        summary:\n          - 整理观测数据并标注异常样本\n`
     const yamlBytes = new TextEncoder().encode(validYaml)
     const hash = await sha256HexClient(yamlBytes)
@@ -263,7 +267,13 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
             if (path.endsWith('lab-data.md')) {
               return {
                 ok: true as const,
-                value: { data: new TextEncoder().encode('这里是全新的经历内容。'), absolutePath: path, version: '1', offset: 0, eof: true },
+                value: {
+                  data: new TextEncoder().encode('---\nid: lab-data\ntitle: 课题组观测数据清理\n---\n\n这里是全新的经历内容。'),
+                  absolutePath: path,
+                  version: '1',
+                  offset: 0,
+                  eof: true,
+                },
               }
             }
             return { ok: false as const, error: { code: 'ENOENT', message: 'not found' } }
@@ -275,7 +285,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
       effect: () => {},
     }
 
-    // 1. Current draft detects quote drift and shows exact excluded copy
+    // 1. Current draft hides excluded bar, shows frontmatter title, hides JSON pointer & green "证" pill, detects drift
     render(
       createElement(ResumePreview, {
         sessionId: 's1',
@@ -289,9 +299,15 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     )
 
     await waitFor(() => expect(screen.getByText('证据已关联')).toBeTruthy())
-    expect(screen.getByTestId('excluded-claims-bar').textContent).toContain('因缺少依据未采用（1 条）')
+    expect(screen.queryByTestId('excluded-claims-bar')).toBeNull()
+    expect(screen.queryByText('证')).toBeNull()
     fireEvent.click(screen.getByText('整理观测数据并标注异常样本'))
     await waitFor(() => expect(screen.getByTestId('evidence-drift-warning')).toBeTruthy())
+    const drawer = screen.getByTestId('evidence-detail-drawer')
+    expect(drawer.textContent).toContain('课题组观测数据清理')
+    expect(drawer.textContent).not.toContain('证据定位')
+    expect(drawer.textContent).not.toContain('/sections/')
+    expect(drawer.textContent).not.toContain('experiences/lab-data.md')
 
     cleanup()
 
@@ -311,6 +327,105 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     await waitFor(() => expect(screen.getByText('归档快照（冻结证据）')).toBeTruthy())
     fireEvent.click(screen.getByText('整理观测数据并标注异常样本'))
     await waitFor(() => expect(screen.getByTestId('evidence-detail-drawer')).toBeTruthy())
+    expect(screen.getByTestId('evidence-detail-drawer').textContent).toContain('课题组观测数据清理')
     expect(screen.queryByTestId('evidence-drift-warning')).toBeNull()
+  })
+
+  it('JobsBoard clears stale dossier and latestApp caches and reloads expanded job on refresh and markApplied', async () => {
+    let stage = 'preparing'
+    let dossierText = '# 星河智能\n\n## JD 原文\n- 初版 JD 摘要'
+    let apps: ApplicationSummaryItem[] = []
+    let watchCb: (() => void) | null = null
+
+    const adapter: CareerUiAdapter = {
+      mode: 'web',
+      readBytes: async () => null,
+      readText: vi.fn(async (relPath: string) => {
+        if (relPath === 'career/jobs/jobs.csv') {
+          return [
+            'job_key,company,batch,role,location,source_url,verified_at,availability,assessment,stage,followed,deadline,follow_up_on,next_action',
+            `job-a,星河智能,2027秋招,评测工程师,深圳,https://example.invalid/a,2026-12-21,open,偏复现失败,${stage},true,2026-12-26,,确认职责`,
+          ].join('\n')
+        }
+        if (relPath === 'career/jobs/dossiers/job-a.md') return dossierText
+        return null
+      }),
+      watchPath: (_relPath, onChange) => {
+        watchCb = onChange
+        return () => {
+          watchCb = null
+        }
+      },
+      listApplications: vi.fn(async () => apps),
+      openDocument: vi.fn(),
+      toggleFollow: vi.fn(async () => ({ ok: true })),
+      markApplied: vi.fn(async () => {
+        stage = 'applied'
+        dossierText = '# 星河智能\n\n## JD 原文\n- 已更新的 JD 摘要'
+        apps = [
+          {
+            application_id: '20261221-job-a',
+            applied_at: '2026-12-21',
+            material_source: '当时草稿',
+            latest_note: '已官网提交',
+            recorded_at: '2026-12-21T00:00:00.000Z',
+            has_resume: true,
+            has_evidence: true,
+            has_pdf: false,
+            resume_rel_path: 'career/applications/20261221-job-a/resume.yml',
+            outcome_rel_path: 'career/applications/20261221-job-a/outcome.md',
+          },
+        ]
+        return { ok: true }
+      }),
+      updateStage: vi.fn(async () => ({ ok: true })),
+      triggerAgent: vi.fn(async ({ prompt }) => ({
+        ok: true,
+        mode: 'copied' as const,
+        message: 'ok',
+        prompt,
+      })),
+    }
+
+    render(createElement(JobsBoard, { adapter }))
+    await waitFor(() => expect(screen.getByTestId('career-jobs-board')).toBeTruthy())
+
+    // Expand job to populate caches
+    fireEvent.click(screen.getByText('星河智能'))
+    await waitFor(() => expect(screen.getByTestId('job-detail-job-a').textContent).toContain('初版 JD 摘要'))
+    expect(screen.queryByTestId('latest-app-job-a')).toBeNull()
+
+    // Click 标记已投 -> triggers loadJobs() which must refresh expanded dossier & latestApp
+    fireEvent.click(screen.getByRole('button', { name: '标记已投' }))
+    await waitFor(() => expect(screen.getByTestId('latest-app-job-a')).toBeTruthy())
+    expect(screen.getByTestId('job-detail-job-a').textContent).toContain('已更新的 JD 摘要')
+    expect(screen.getByTestId('latest-app-job-a').textContent).toContain('20261221-job-a')
+
+    // External SSE/watch update refreshes expanded dossier again
+    dossierText = '# 星河智能\n\n## JD 原文\n- 推送刷新后的摘要'
+    if (watchCb) (watchCb as () => void)()
+    await waitFor(() => expect(screen.getByTestId('job-detail-job-a').textContent).toContain('推送刷新后的摘要'))
+  })
+
+  it('MarkdownReader renders dossier headings, lists, blockquotes, and safe links without raw markdown syntax', () => {
+    const md = [
+      '# 云杉工具 · 应用开发工程师',
+      '',
+      '## 基本信息',
+      '- 来源链接: https://careers.example.invalid/jobs/app-002',
+      '',
+      '## JD 原文',
+      '> 合成示例 JD',
+      '- 负责内部工具迭代',
+      '',
+      '<script>alert(1)</script>',
+    ].join('\n')
+
+    const { container } = render(createElement(MarkdownReader, { content: md }))
+    expect(container.querySelector('h1')?.textContent).toBe('云杉工具 · 应用开发工程师')
+    expect(container.querySelector('h2')?.textContent).toBe('基本信息')
+    expect(container.querySelector('blockquote')?.textContent).toContain('合成示例 JD')
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://careers.example.invalid/jobs/app-002')
+    expect(container.querySelector('script')).toBeNull()
   })
 })

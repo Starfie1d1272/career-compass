@@ -51,17 +51,23 @@ function renderBulletRow(
     padding: interactive ? '1px 3px' : 0,
     marginLeft: interactive ? -3 : 0,
     cursor: interactive ? 'pointer' : 'default',
-    backgroundColor: isActive
-      ? 'rgba(37, 99, 235, 0.10)'
-      : status === 'needs_review'
-        ? 'rgba(217, 119, 6, 0.08)'
-        : 'transparent',
-    outline: isActive ? '1px solid rgba(37, 99, 235, 0.45)' : 'none',
   }
+
+  const classNames = !opts.printMode
+    ? [
+        'dsh-career-bullet',
+        interactive ? 'is-interactive' : '',
+        isActive ? 'is-active' : '',
+        status === 'needs_review' ? 'is-needs-review' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : undefined
 
   return (
     <li
       key={bullet.pointer}
+      className={classNames}
       data-pointer={bullet.pointer}
       data-evidence-status={status}
       style={style}
@@ -78,35 +84,17 @@ function renderBulletRow(
       <span style={{ flex: 1, minWidth: 0 }} className="md-inline" {...inlineMdProps(bullet.text)} />
       {!opts.printMode && status === 'verified' && (
         <span
-          title="已有来源摘录"
-          style={{
-            fontSize: 9,
-            color: '#166534',
-            background: '#dcfce7',
-            borderRadius: 3,
-            padding: '0 4px',
-            flexShrink: 0,
-            lineHeight: '15px',
-          }}
-        >
-          证
-        </span>
+          className="dsh-career-ev-dot is-verified"
+          title="点击查看经历原文出处"
+          aria-hidden="true"
+        />
       )}
       {!opts.printMode && status === 'needs_review' && (
         <span
+          className="dsh-career-ev-dot is-review"
           title="待核对来源"
-          style={{
-            fontSize: 9,
-            color: '#92400e',
-            background: '#fef3c7',
-            borderRadius: 3,
-            padding: '0 4px',
-            flexShrink: 0,
-            lineHeight: '15px',
-          }}
-        >
-          ?
-        </span>
+          aria-hidden="true"
+        />
       )}
     </li>
   )

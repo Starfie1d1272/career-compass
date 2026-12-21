@@ -9,13 +9,13 @@
 1. **严格沿用 v1.0 YAML Schema**：写入 `career/resumes/<job_key>.resume.yml`（顶层 `schema.version: "1.0"`、`document`、`basics`、`sections`）。
 2. **逐条事实审计**：
    - 每条经历陈述必须对应 `career/experiences/<id>.md` 中的真实记录。
-   - **禁止无依据数字**：如“降低误差 80%”“提升效率 5 倍”若没有基线或对照数据，必须从正文删除或改写为事实描述，并将其原文与拦截理由放进 `excluded`。
+   - **禁止无依据数字**：如“降低误差 80%”“提升效率 5 倍”若缺少基线或对照数据，直接在对话中追问用户补全；用户未提供时按已确认事实如实撰写，不要编造数字，也无需生成 `excluded` 列表。
    - 区分本人独立完成、团队协作与 AI 辅助部分。
 3. **调用 `career_validate_resume`**：
-   - 只传 `job_key`、`claims: [{ text, itemName?, sectionId?, sources: [{ id, quote }] }]` 和 `excluded: [{ text, reason }]`。
+   - 只传 `job_key` 和 `claims: [{ text, itemName?, sectionId?, sources: [{ id, quote }] }]`（不再要求传 `excluded`）。
    - **不要**自行计算或传递 `resume_sha256`、`pointer` 或行号下标，全部由 Host 统一计算并写入 `.evidence.json`。
    - 若返回 `needs_review`（如正文同文歧义或摘录未找到），按提示补充 `itemName`/`sectionId` 或修正摘录/正文后重试一次。
-4. **交付提示**：生成后告知用户右侧边栏已可直接预览 `<job_key>.resume.yml`，点击陈述可查看出处，未采纳项已折叠记录在顶部拦截栏。
+4. **交付提示**：生成后告知用户右侧边栏已可直接预览 `<job_key>.resume.yml`，点击要点即可查看对应经历的原文出处。
 
 ## 模拟面试（优先追问证据薄弱处）
 
