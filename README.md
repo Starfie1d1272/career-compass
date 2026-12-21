@@ -21,13 +21,16 @@
 
 ### 方式一：DSH Desktop 原生插件（界面一键安装，双面板直连对话）
 
-1. 打开 [GitHub Releases](https://github.com/Starfie1d1272/career-compass/releases)，复制最新 `career-compass-<version>.tgz` 的下载链接（或下载到本地后记下其绝对路径）。
-2. 在 DSH Desktop 中打开 **插件 → + 添加插件**，直接粘贴该 `.tgz` 链接（或本地绝对路径），点击**安装**并在完成后点击**立即启用**。
+1. 在 DSH Desktop 中打开 **插件 → + 添加插件**。
+2. 直接粘贴仓库地址：
+   ```text
+   https://github.com/Starfie1d1272/career-compass
+   ```
+   点击**安装**并在完成后点击**立即启用**即可（无需本地构建或脚本审批）。
 
-> **提示**：也可以改用命令行安装（可选）：
-> ```bash
-> dsh plugin --profile <your-profile> add /path/to/career-compass-<version>.tgz
-> ```
+> **其他安装方式（可选）**：
+> - 从 [GitHub Releases](https://github.com/Starfie1d1272/career-compass/releases) 复制最新 `career-compass-<version>.tgz` 下载链接粘贴到「添加插件」；
+> - 或使用命令行：`dsh plugin --profile <your-profile> add /path/to/career-compass-<version>.tgz`。
 >
 > 启用后即可在工作区中：
 > - 从右侧栏引导入口打开 **岗位看板**；
