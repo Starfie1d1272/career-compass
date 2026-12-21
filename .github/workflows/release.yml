@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Verify tag matches package.json version
+        id: version
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "${TAG}" != "v${PKG_VERSION}" ]; then
+            echo "::error::Tag ${TAG} does not match package.json version v${PKG_VERSION}"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${PKG_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tarball=career-compass-${PKG_VERSION}.tgz" >> "${GITHUB_OUTPUT}"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm pack
+
+      - name: Verify packed tarball exists
+        shell: bash
+        run: |
+          test -f "${{ steps.version.outputs.tarball }}"
+          ls -lh "${{ steps.version.outputs.tarball }}"
+
+      - name: Create GitHub Release and upload tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          TARBALL="${{ steps.version.outputs.tarball }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${TARBALL}" --clobber
+          else
+            gh release create "${TAG}" "${TARBALL}" \
+              --title "${TAG}" \
+              --generate-notes
+          fi

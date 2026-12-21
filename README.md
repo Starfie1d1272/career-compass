@@ -1,6 +1,7 @@
 # Career Compass
 
 [![CI](https://github.com/Starfie1d1272/career-compass/actions/workflows/ci.yml/badge.svg)](https://github.com/Starfie1d1272/career-compass/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Starfie1d1272/career-compass)](https://github.com/Starfie1d1272/career-compass/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 一个把「真实经历整理、校招岗位跟踪、证据可溯源简历预览与纯净 A4 PDF 打印、一次投递归档」装进本地工作区的开源工具——同时支持 **DSH Desktop 原生插件** 与 **任意 Agent（Skill + MCP + 本地浏览器工作台）**。
@@ -20,9 +21,10 @@
 
 ### 方式一：DSH Desktop 原生插件（一键安装，双面板直连对话）
 
-将预构建 `.tgz` 安装到你的 DSH Desktop profile：
+从 [GitHub Releases](https://github.com/Starfie1d1272/career-compass/releases) 下载最新的预构建 `career-compass-0.2.0.tgz`，然后安装到你的 DSH Desktop profile：
 
 ```bash
+# 下载后本地安装
 dsh plugin --profile <your-profile> add ./career-compass-0.2.0.tgz
 ```
 
