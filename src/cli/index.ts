@@ -163,9 +163,10 @@ async function handleSetup(args: readonly string[], workspaceRoot: string): Prom
   }
 
   const home = homedir()
+  const cliPath = resolve(fileURLToPath(import.meta.url))
   const serverEntry = {
-    command: 'career-compass',
-    args: ['mcp', '--workspace', workspaceRoot],
+    command: process.execPath,
+    args: [cliPath, 'mcp', '--workspace', workspaceRoot],
   }
 
   const jsonTargets: Array<{ name: string; configPath: string }> = []
@@ -183,10 +184,10 @@ async function handleSetup(args: readonly string[], workspaceRoot: string): Prom
   }
 
   if (agent === 'claude' || agent === 'all') {
-    lines.push(`[cmd] Claude Code: claude mcp add career-compass -- career-compass mcp --workspace "${workspaceRoot}"`)
+    lines.push(`[cmd] Claude Code: claude mcp add career-compass -- "${process.execPath}" "${cliPath}" mcp --workspace "${workspaceRoot}"`)
   }
   if (agent === 'codex' || agent === 'all') {
-    lines.push(`[cmd] Codex:       codex mcp add career-compass -- career-compass mcp --workspace "${workspaceRoot}"`)
+    lines.push(`[cmd] Codex:       codex mcp add career-compass -- "${process.execPath}" "${cliPath}" mcp --workspace "${workspaceRoot}"`)
   }
   if (agent === 'all') {
     lines.push('[tip] Install Skill for 70+ agents: npx skills add Starfie1d1272/career-compass')

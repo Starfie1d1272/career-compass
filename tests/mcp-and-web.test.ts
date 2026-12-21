@@ -199,16 +199,16 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
         await readFile(join(fakeHome, '.gemini', 'antigravity', 'mcp_config.json'), 'utf8'),
       ) as { mcpServers: Record<string, { command: string; args: string[] }> }
       expect(agyCfg.mcpServers['career-compass']).toEqual({
-        command: 'career-compass',
-        args: ['mcp', '--workspace', root],
+        command: process.execPath,
+        args: [CLI_PATH, 'mcp', '--workspace', root],
       })
 
       const cursorCfg = JSON.parse(
         await readFile(join(fakeHome, '.cursor', 'mcp.json'), 'utf8'),
       ) as { mcpServers: Record<string, { command: string; args: string[] }> }
       expect(cursorCfg.mcpServers['career-compass']).toEqual({
-        command: 'career-compass',
-        args: ['mcp', '--workspace', root],
+        command: process.execPath,
+        args: [CLI_PATH, 'mcp', '--workspace', root],
       })
     } finally {
       await rm(fakeHome, { recursive: true, force: true })
