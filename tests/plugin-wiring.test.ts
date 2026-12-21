@@ -10,6 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apply as applyHost, executeCareerCommand, readJobs, upsertJob } from '../src/dsh/host/index.ts'
 import {
   apply as applyClient,
+  CAREER_PANEL_ID,
+  CareerMainPage,
+  CareerNavIcon,
   decorateAndSortJobs,
   derivePrimaryAction,
   JobsTab,
@@ -516,5 +519,114 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
       'career/applications/20261220-dji-2027/resume.yml',
     )
     expect(resolveResumeSelection('', items)).toBe(items[0].path)
+  })
+
+  it('registers sidebar.panellist and main workbench page slots and renders CareerMainPage with workspace picker', async () => {
+    const registeredSlots: Array<{ meta: { name: string; id?: string; key?: string; label?: () => string }; component: (props: any) => any }> = []
+    const mockCtx: ClientContext = {
+      slots: {
+        inject: (_name, register) => register(),
+        register: (meta, component) => {
+          registeredSlots.push({ meta, component })
+          return () => {}
+        },
+      },
+      remote: {
+        commands: { execute: vi.fn() },
+        workspaceFiles: { read: vi.fn() },
+      },
+      sidebarRight: { openResource: vi.fn() },
+      sidebarRightTabs: { register: () => () => {} },
+      effect: (cb) => {
+        cb()
+      },
+    }
+
+    applyClient(mockCtx)
+
+    const navSlot = registeredSlots.find((s) => s.meta.name === 'sidebar.panellist')
+    expect(navSlot).toBeTruthy()
+    expect(navSlot?.meta.id).toBe(CAREER_PANEL_ID)
+    expect(navSlot?.meta.label?.()).toBe('求职工作台')
+
+    const { container: iconContainer } = render(createElement(CareerNavIcon, { size: 16 }))
+    expect(iconContainer.querySelector('svg')).toBeTruthy()
+
+    const mainSlot = registeredSlots.find((s) => s.meta.name === 'main')
+    expect(mainSlot).toBeTruthy()
+    expect(mainSlot?.meta.key).toBe(CAREER_PANEL_ID)
+
+    const jobsCsv = [
+      'job_key,company,batch,role,location,source_url,verified_at,availability,assessment,stage,followed,deadline,follow_up_on,next_action',
+      'anker-1,安克创新,2027校招,AI软件产品经理,深圳,,2026-12-21,open,,exploring,true,,,',
+    ].join('\n')
+    const resumeYaml = `schema:\n  version: "1.0"\ndocument:\n  title: 安克简历\n  language: zh-hans\nbasics:\n  name: 林晓\nsections: []\n`
+
+    const pageCtx: ClientContext = {
+      ...mockCtx,
+      workspaces: {
+        list: {
+          getSnapshot: () => ({
+            items: [
+              {
+                workspaceId: 'ws-career',
+                path: '/Users/test/my-career',
+                title: 'my-career',
+                sessionIds: ['s-career'],
+                createdAt: '2026-12-01T00:00:00.000Z',
+                updatedAt: '2026-12-20T00:00:00.000Z',
+              },
+              {
+                workspaceId: 'ws-other',
+                path: '/Users/test/other',
+                title: 'other',
+                sessionIds: ['s-other'],
+                createdAt: '2026-12-01T00:00:00.000Z',
+                updatedAt: '2026-12-21T00:00:00.000Z',
+              },
+            ],
+            archivedSessionIds: [],
+            pinnedSessionIds: [],
+            state: 'idle',
+            phase: 'ready',
+            error: null,
+          }),
+          subscribe: () => () => {},
+        },
+      },
+      remote: {
+        commands: { execute: vi.fn() },
+        workspaceFiles: {
+          read: vi.fn(),
+          readBytes: vi.fn(async (sid: string, path: string) => {
+            if (sid === 's-career' && path === 'career/jobs/jobs.csv') {
+              return { ok: true as const, value: { data: new TextEncoder().encode(jobsCsv), absolutePath: path, version: '1', offset: 0, eof: true } }
+            }
+            if (sid === 's-career' && path === 'career/resumes/anker-1.resume.yml') {
+              return { ok: true as const, value: { data: new TextEncoder().encode(resumeYaml), absolutePath: path, version: '1', offset: 0, eof: true } }
+            }
+            return { ok: false as const, error: { code: 'ENOENT', message: 'not found' } }
+          }),
+          list: vi.fn(async (sid: string, path: string) => {
+            if (sid === 's-career' && path === 'career') {
+              return { ok: true as const, value: { path, entries: [{ name: 'jobs', type: 'directory' as const }], truncated: false } }
+            }
+            if (sid === 's-career' && path === 'career/resumes') {
+              return { ok: true as const, value: { path, entries: [{ name: 'anker-1.resume.yml', type: 'file' as const }], truncated: false } }
+            }
+            return { ok: false as const, error: { code: 'ENOENT', message: 'not found' } }
+          }),
+        },
+      },
+    }
+
+    render(createElement(CareerMainPage, { ctx: pageCtx }))
+    await waitFor(() => expect(screen.getByTestId('career-main-page')).toBeTruthy())
+    await waitFor(() => expect((screen.getByTestId('career-workspace-select') as HTMLSelectElement).value).toBe('ws-career'))
+    await waitFor(() => expect(screen.getByTestId('career-jobs-board')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: '简历预览' }))
+    await waitFor(() => expect(screen.getByTestId('resume-sidebar').textContent).toContain('安克创新 · AI软件产品经理'))
+    await waitFor(() => expect(screen.getByTestId('resume-preview')).toBeTruthy())
   })
 })

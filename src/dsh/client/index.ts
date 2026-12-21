@@ -7,7 +7,10 @@ import {
 } from '../../ui/ResumePreviewView.tsx'
 import type { ClientContext, DocumentPreviewProps, SessionId } from '../types.ts'
 import { createDshCareerAdapter, parseSessionFileAddress } from './adapter.ts'
+import { CAREER_PANEL_ID, CareerMainPage, CareerNavIcon } from './CareerMainPage.tsx'
 import '../../ui/styles.css'
+
+export { CAREER_PANEL_ID, CareerMainPage, CareerNavIcon }
 
 export const JOBS_TAB_ID = 'career-compass/jobs'
 export const JOBS_TAB_KIND = 'career-jobs'
@@ -231,6 +234,38 @@ export function apply(ctx: ClientContext): void {
         ),
       ),
     'career-compass: archived resume tab body',
+  )
+
+  // 4. Register global left-sidebar navigation entry and standalone main workbench page
+  ctx.effect(
+    () =>
+      ctx.slots.inject('sidebar.panellist', () =>
+        ctx.slots.register(
+          {
+            name: 'sidebar.panellist',
+            id: CAREER_PANEL_ID,
+            order: 25,
+            label: () => '求职工作台',
+          },
+          (props: { readonly size?: number }) => createElement(CareerNavIcon, props),
+        ),
+      ),
+    'career-compass: sidebar panel entry',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.slots.inject('main', () =>
+        ctx.slots.register(
+          {
+            name: 'main',
+            key: CAREER_PANEL_ID,
+            inject: () => ({ ctx }),
+          },
+          (props: { readonly ctx: ClientContext }) => createElement(CareerMainPage, props),
+        ),
+      ),
+    'career-compass: main workbench page',
   )
 }
 

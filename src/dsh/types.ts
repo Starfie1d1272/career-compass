@@ -283,16 +283,59 @@ export interface DocumentPreviewProps {
   readonly useResource: <K extends string = string>(address: string) => ResourceSnapshot<WorkspaceFileStat>
 }
 
+export type WorkspaceId = string
+
+/** Aligned with `packages/api/workspace-controller/src/types.ts`. */
+export interface WorkspaceView {
+  readonly workspaceId: WorkspaceId
+  readonly path: string
+  readonly title: string
+  readonly sessionIds: readonly SessionId[]
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface WorkspaceSnapshot {
+  readonly items: readonly WorkspaceView[]
+  readonly archivedSessionIds: readonly SessionId[]
+  readonly pinnedSessionIds: readonly SessionId[]
+  readonly state: 'idle' | 'loading' | 'error'
+  readonly phase: 'pending' | 'ready'
+  readonly error: unknown
+}
+
+export interface WorkspacesService {
+  readonly list: ObservableSnapshot<WorkspaceSnapshot>
+}
+
+export interface UiWorkspaceService {
+  readonly connectWorkspace: (
+    workspaceId: WorkspaceId,
+    options?: { readonly agentPreset?: string },
+  ) => Promise<SessionId>
+  readonly openSession?: (sessionId: SessionId) => void
+  readonly startSession?: (workspaceId?: WorkspaceId) => void
+}
+
+export interface LayoutService {
+  readonly selectPanel?: (panelId: string) => void
+}
+
+export interface SlotRegistrationMeta {
+  readonly name: string
+  readonly key?: string
+  readonly id?: string
+  readonly order?: number
+  readonly label?: () => string
+  readonly locale?: string
+  readonly inject?: (...args: any[]) => Record<string, unknown>
+}
+
 export interface ClientContext {
   readonly slots: {
     readonly inject: (name: string, register: () => Disposer) => Disposer
     readonly register: (
-      meta: {
-        readonly name: string
-        readonly key: string
-        readonly locale?: string
-        readonly inject?: (sessionId: SessionId) => Record<string, unknown>
-      },
+      meta: SlotRegistrationMeta,
       component: (props: any) => ReactNode,
     ) => Disposer
   }
@@ -312,5 +355,9 @@ export interface ClientContext {
     readonly register: (definition: DocumentPreviewDefinition) => Disposer
   }
   readonly resources?: ResourcesService
+  readonly workspaces?: WorkspacesService
+  readonly uiWorkspace?: UiWorkspaceService
+  readonly layout?: LayoutService
+  readonly get?: <T = unknown>(service: string) => T | undefined
   readonly effect: (cb: () => void | Disposer, label?: string) => void
 }

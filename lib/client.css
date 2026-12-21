@@ -400,6 +400,13 @@
     "Segoe UI",
     sans-serif;
 }
+.cc-dsh-main-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: inherit;
+}
 .cc-web-header {
   display: flex;
   align-items: center;
