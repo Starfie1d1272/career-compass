@@ -3,6 +3,16 @@ import type { JobStage } from '../../core/job-types.ts'
 import type { CareerUiAdapter } from '../../ui/adapter.ts'
 import type { ClientContext, SessionId } from '../types.ts'
 
+export function getClientService<K extends keyof ClientContext>(
+  ctx: ClientContext,
+  key: K,
+): ClientContext[K] | undefined {
+  if (typeof ctx.get === 'function') {
+    return ctx.get<ClientContext[K]>(String(key))
+  }
+  return ctx[key]
+}
+
 export function parseSessionFileAddress(address: string): { sessionId: string; relPath: string } | null {
   const m = address.match(/^dsh-resource:\/\/file\/session\/([^/]+)\/(.+)$/)
   if (!m) return null
@@ -60,7 +70,7 @@ export function createDshCareerAdapter(ctx: ClientContext, sessionId: SessionId)
     readText,
     watchPath(relPath, onChange) {
       const address = `dsh-resource://file/session/${sessionId}/${relPath}`
-      const source = ctx.resources?.source?.(address)
+      const source = getClientService(ctx, 'resources')?.source?.(address)
       if (!source) return () => {}
       let lastVersion = source.getSnapshot()?.value?.version
       return source.subscribe(() => {

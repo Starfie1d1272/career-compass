@@ -15,7 +15,7 @@ import type {
   WorkspaceSnapshot,
   WorkspaceView,
 } from '../types.ts'
-import { createDshCareerAdapter } from './adapter.ts'
+import { createDshCareerAdapter, getClientService } from './adapter.ts'
 
 export const CAREER_PANEL_ID = 'career-compass'
 
@@ -48,11 +48,11 @@ export function CareerNavIcon({ size = 16 }: { readonly size?: number }): ReactN
 }
 
 function getWorkspacesService(ctx: ClientContext): WorkspacesService | undefined {
-  return ctx.workspaces ?? ctx.get?.<WorkspacesService>('workspaces')
+  return getClientService(ctx, 'workspaces')
 }
 
 function getUiWorkspaceService(ctx: ClientContext): UiWorkspaceService | undefined {
-  return ctx.uiWorkspace ?? ctx.get?.<UiWorkspaceService>('uiWorkspace')
+  return getClientService(ctx, 'uiWorkspace')
 }
 
 function workspaceDisplayName(ws: WorkspaceView): string {

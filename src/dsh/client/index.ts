@@ -6,7 +6,7 @@ import {
   ResumePreviewView,
 } from '../../ui/ResumePreviewView.tsx'
 import type { ClientContext, DocumentPreviewProps, SessionId } from '../types.ts'
-import { createDshCareerAdapter, parseSessionFileAddress } from './adapter.ts'
+import { createDshCareerAdapter, getClientService, parseSessionFileAddress } from './adapter.ts'
 import { CAREER_PANEL_ID, CareerMainPage, CareerNavIcon } from './CareerMainPage.tsx'
 import '../../ui/styles.css'
 
@@ -25,6 +25,10 @@ export const inject = [
   'remote.workspaceFiles',
   'sidebarRight',
   'sidebarRightTabs',
+  'documentPreviews',
+  'resources',
+  'workspaces',
+  'uiWorkspace',
 ] as const
 
 export interface DshJobsTabProps {
@@ -171,10 +175,11 @@ export function apply(ctx: ClientContext): void {
   )
 
   // 2. Register .resume.yml DocumentPreview using bytes-complete loading for exact raw-byte SHA-256 parity
-  if (ctx.documentPreviews) {
+  const documentPreviews = getClientService(ctx, 'documentPreviews')
+  if (documentPreviews) {
     ctx.effect(
       () =>
-        ctx.documentPreviews!.register({
+        documentPreviews.register({
           id: RESUME_PREVIEW_ID,
           extensions: ['resume.yml', 'resume.yaml'],
           priority: 'extension',

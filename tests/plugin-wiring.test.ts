@@ -13,8 +13,10 @@ import {
   CAREER_PANEL_ID,
   CareerMainPage,
   CareerNavIcon,
+  createDshCareerAdapter,
   decorateAndSortJobs,
   derivePrimaryAction,
+  inject as clientInject,
   JobsTab,
   ResumePreview,
   sha256HexClient,
@@ -628,5 +630,62 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     fireEvent.click(screen.getByRole('button', { name: '简历预览' }))
     await waitFor(() => expect(screen.getByTestId('resume-sidebar').textContent).toContain('安克创新 · AI软件产品经理'))
     await waitFor(() => expect(screen.getByTestId('resume-preview')).toBeTruthy())
+  })
+
+  it('never accesses undeclared ctx properties under a strict Cordis 4 Proxy', async () => {
+    const allowedTopLevel = new Set<string>(['effect', 'get', ...clientInject.map((s) => s.split('.')[0])])
+    const backing: Record<string, any> = {
+      slots: {
+        inject: (_name: string, register: () => () => void) => register(),
+        register: () => () => {},
+      },
+      remote: {
+        commands: { execute: vi.fn() },
+        workspaceFiles: {
+          read: vi.fn().mockResolvedValue({ ok: false, error: { code: 'ENOENT', message: 'not found' } }),
+          readBytes: vi.fn().mockResolvedValue({ ok: false, error: { code: 'ENOENT', message: 'not found' } }),
+          list: vi.fn().mockResolvedValue({ ok: false, error: { code: 'ENOENT', message: 'not found' } }),
+        },
+      },
+      sidebarRight: { openResource: vi.fn() },
+      sidebarRightTabs: { register: () => () => {} },
+      documentPreviews: { register: () => () => {} },
+      resources: { source: () => ({ getSnapshot: () => ({ status: 'none' }), subscribe: () => () => {} }) },
+      workspaces: {
+        list: {
+          getSnapshot: () => ({
+            items: [],
+            archivedSessionIds: [],
+            pinnedSessionIds: [],
+            state: 'idle',
+            phase: 'ready',
+            error: null,
+          }),
+          subscribe: () => () => {},
+        },
+      },
+      uiWorkspace: { connectWorkspace: vi.fn(async () => 's1') },
+      effect: (cb: () => void) => {
+        cb()
+      },
+    }
+    backing.get = (name: string) => backing[name]
+
+    const strictCtx = new Proxy(backing, {
+      get(target, prop) {
+        if (typeof prop === 'string' && !allowedTopLevel.has(prop)) {
+          throw new Error(`cannot get property "${prop}" without inject`)
+        }
+        return target[prop as string]
+      },
+    }) as unknown as ClientContext
+
+    expect(() => applyClient(strictCtx)).not.toThrow()
+    const adapter = createDshCareerAdapter(strictCtx, 's1')
+    expect(() => adapter.watchPath('career/jobs/jobs.csv', () => {})).not.toThrow()
+    expect(await adapter.readBytes('career/jobs/jobs.csv')).toBeNull()
+
+    render(createElement(CareerMainPage, { ctx: strictCtx }))
+    await waitFor(() => expect(screen.getByTestId('career-main-page')).toBeTruthy())
   })
 })
