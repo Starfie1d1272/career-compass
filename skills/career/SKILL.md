@@ -1,6 +1,6 @@
 ---
 name: career
-description: 协助学生从个人真实经历探索校招/实习岗位、比较日常工作与硬条件、定制带证据出处的 v1.0 简历、一次归档投递记录并基于历史申请准备模拟面试。
+description: 求职、校招、实习、改简历、JD 分析、投递追踪与模拟面试助手（resume, JD analysis, interview prep）。协助学生从个人真实经历探索岗位、定制带证据出处的 v1.0 简历、一次归档投递记录并开展逐轮模拟面试。
 ---
 
 # Career Compass Agent
@@ -54,7 +54,11 @@ career-compass exec <tool_name> --workspace . --json '<JSON>'
 # npx -y github:Starfie1d1272/career-compass exec <tool_name> --workspace . --stdin
 ```
 
-- `career_upsert_job`：保存/更新岗位与 JD 档案，同名缺标识返回 `possible_duplicate`；`stage="applied"` 时自动走归档流程。
-- `career_update_status`：更新关注、进度、跟进日期和下一步；`mark_applied=true` 或 `stage="applied"` 自动走归档。
+- `career_upsert_job`：保存/更新岗位与 JD 档案，同名缺标识返回 `possible_duplicate`；`stage="applied"` 自动归档。
+  最小入参：`{ "company", "role", "batch?", "location?", "source_url?", "external_job_id?", "jd_text?", "rules?", "stage?", "availability?", "verification_failed?", "failure_note?" }`
+- `career_update_status`：更新关注、进度、跟进日期和下一步；`mark_applied=true` 或 `stage="applied"` 自动归档。
+  最小入参：`{ "job_key", "followed?", "stage?", "availability?", "deadline?", "follow_up_on?", "next_action?", "mark_applied?", "applied_at?" }`
 - `career_validate_resume`：校验 YAML、计算摘要、核对非空来源摘录并生成纯净 JSON 的 `.evidence.json`。
+  最小入参：`{ "job_key", "resume_path?", "claims": [{ "text", "itemName?", "sectionId?", "sources": [{ "id", "quote" }] }] }`
 - `career_record_application`：首次冻结材料、同次申请补传 PDF/反馈、或显式 `reapply=true` 新建申请 ID。
+  最小入参：`{ "job_key", "application_id?", "applied_at?", "resume_path?", "pdf_path?", "is_submitted_artifact?", "note?", "reapply?" }`

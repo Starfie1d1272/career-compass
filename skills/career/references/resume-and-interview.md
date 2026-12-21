@@ -23,7 +23,7 @@
 
 1. **Projects（核心项目）**：重点写清问题背景、个人决策、关键实现/推进与可验证结果；
 2. **Work / Internship（工作/实习经历）**：按时间倒序排列，突出与目标岗位最相关的动作与结果；
-3. **Skills（技能）**：从已生成的项目与实习内容中反向提炼，按目标岗位能力域分组，每组用完整能力句结合场景说明；
+3. **Skills（技能）**：从已生成的项目与实习内容中反向提炼，按目标岗位能力域分组，采用「加粗类别 + 核心关键词（括号内半句话补场景或熟练度）」；
 4. **Personal Summary / 求职意向定位句（个人简介）**：**最后生成**，反向总结已成稿的核心项目、实习与技能，用简洁的 2–3 行点明「目标岗位 + 身份/时间 + 3–5 个核心能力靶心 + 一句话最强佐证」。
 
 > 最终 YAML 顶层保持 `schema.version: "1.0"`、`document`、`basics`、`order`、`sections`（展示顺序将教育背景置顶，随后按岗位匹配度排核心项目/实习/技能/荣誉）。
@@ -32,10 +32,70 @@
 1. **语言与去套话审校**：对照 `references/resume-writing-guide.md` 清理空洞套话、机械标签与过长从句；确保改写后篇幅更精炼、事实不变。
 2. **逐条事实审计**：确认每条陈述都能追溯到 `career/experiences/<id>.md` 的原文；缺少具体数字或基线的陈述，直接在对话中追问用户补全，未提供时如实撰写定性或区间表述。
 3. **调用 `career_validate_resume`**：
-   - 只传 `job_key` 和 `claims: [{ text, itemName?, sectionId?, sources: [{ id, quote }] }]`。
-   - **不要**自行计算或传递 `resume_sha256`、`pointer` 或行号下标，全部由 Host 统一计算并写入 `.evidence.json`。
+   - 入参边界见 `SKILL.md`「事实与证据边界」（仅传 `job_key` 与 `claims`，不自算哈希或指针）。
    - 若返回 `needs_review`（如正文同文歧义或摘录未找到），按提示补充 `itemName`/`sectionId` 或修正摘录/正文后重试一次。
-4. **交付提示**：生成后告知用户右侧边栏已可直接预览 `<job_key>.resume.yml`，支持「紧凑 / 默认 / 舒展」三档 A4 密度切换与 PDF/HTML 导出，点击任意 bullet 可查看对应经历的原文出处。
+4. **交付提示**：生成后告知用户右侧边栏已可直接预览 `<job_key>.resume.yml`（支持「紧凑 / 默认 / 舒展」三档 A4 密度切换，点击任意 bullet 可查看原文出处）：
+   - **控页顺序**：超出几行先精简冗余词再切 `compact`，低于 75% 先补强旗舰项目细节再切 `airy`；
+   - **导出命名**：推荐保存为 `姓名-目标岗位-毕业届别-学校.pdf`。
+
+### 最小合法 `resume.yml` v1.0 骨架
+
+首次生成 `career/resumes/<job_key>.resume.yml` 时直接按以下字段编写（`document.language` 支持 `zh-hans` / `zh-hant-hk` / `zh-hant-tw` / `en` / `es` / `fr` / `no`；`sections[].type` 支持 `education` / `projects` / `work` / `skills` / `certificates` / `awards` / `langAndInterests`）：
+
+```yaml
+schema:
+  version: "1.0"
+document:
+  title: "目标岗位｜公司名称"
+  language: "zh-hans"
+basics:
+  name: "姓名"
+  headline: "目标岗位 | 2027届 | 院校背景"
+  email: "name@example.com"
+  phone: "(+86) 138-0000-0000"
+  summary:
+    - "具备 [3-5 个核心能力靶心]，曾 [一句话最强佐证]。"
+order: ["education", "projects", "work", "skills"]
+sections:
+  - id: education
+    type: education
+    title: "教育背景"
+    items:
+      - id: edu-1
+        institution: "示例大学"
+        degree: "本科"
+        area: "计算机科学"
+        startDate: "2023-09"
+        endDate: "2027-06"
+  - id: projects
+    type: projects
+    title: "核心项目经历"
+    items:
+      - id: proj-1
+        name: "项目名称"
+        description: "项目负责人 / 独立开发者"
+        startDate: "2026-01"
+        summary:
+          - "针对 [场景]，通过 [Z：具体动作]，达成 [X：结果]（[Y：诚实度量]）。"
+  - id: work
+    type: work
+    title: "实习经历"
+    items:
+      - id: work-1
+        name: "公司名称"
+        position: "岗位名称"
+        startDate: "2025-07"
+        endDate: "2025-09"
+        summary:
+          - "围绕 [问题]，执行 [动作]，实现 [结果]。"
+  - id: skills
+    type: skills
+    title: "能力与工具"
+    items:
+      - id: skill-1
+        name: "产品与数据分析"
+        keywords: ["SQL", "Excel", "指标拆解（独立完成漏斗分析与周报自动化）"]
+```
 
 ---
 
@@ -51,7 +111,7 @@
 
 | 追问维度 | 典型问题示例 | 候选人需讲清 |
 | --- | --- | --- |
-| **第一层：为什么这么做** | 当时谁遇到了什么问题？为什么选这个指标/方案？你具体 own 哪一步？ | 背景动机、成功标准、个人职责边界（区分独立/协作/AI 辅助） |
+| **第一层：为什么这么做** | 当时谁遇到了什么问题？为什么选这个指标/方案？你具体 own 哪一步？ | 背景动机、成功标准与个人职责边界 |
 | **第一层：备选方案与取舍** | 当时还考虑过哪些方案？为什么选 A 不选 B？代价是什么？ | 至少 1–2 个真实 trade-off 与决策依据 |
 | **第二层：失败与边界情况** | 遇到过什么异常、阻力或数据偏差？怎么定位并兜底？这个方案在什么条件下会失效？ | 故障排查过程、边界假设、风险与局限 |
 | **第二层：数据口径与复盘重做** | 这个数字怎么算、样本和基线是什么？如果今天重做，你会先改哪一步？ | 可核验口径（记不清就诚实说明记忆边界）+ 有实质内容的复盘改进 |
