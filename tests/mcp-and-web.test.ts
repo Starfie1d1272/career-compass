@@ -1,9 +1,14 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { handleMcpRequest } from '../src/mcp/server.ts'
 import { createWebWorkbenchServer } from '../src/web/server.ts'
+
+const execFileAsync = promisify(execFile)
+const CLI_PATH = resolve(process.cwd(), 'lib', 'cli.js')
 
 describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
   let root: string
@@ -158,6 +163,55 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
       sseController.abort()
       await handle.close()
       await rm(emptyRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('supports zero-MCP CLI exec, setup auto-configuration, and dynamic --version', async () => {
+    const fakeHome = await mkdtemp(join(tmpdir(), 'career-compass-home-'))
+    try {
+      const { stdout: verOut } = await execFileAsync('node', [CLI_PATH, '--version'])
+      const pkg = JSON.parse(await readFile(resolve(process.cwd(), 'package.json'), 'utf8')) as { version: string }
+      expect(verOut.trim()).toBe(pkg.version)
+
+      const { stdout: execOut } = await execFileAsync('node', [
+        CLI_PATH,
+        'exec',
+        'career_upsert_job',
+        '--workspace',
+        root,
+        '--json',
+        JSON.stringify({ company: 'CLI直调', batch: '2027秋招', role: '工具工程师' }),
+      ])
+      const execData = JSON.parse(execOut) as { status: string; job: { job_key: string } }
+      expect(execData.status).toBe('created')
+      expect(execData.job.job_key).toBeTruthy()
+
+      const { stdout: setupOut } = await execFileAsync(
+        'node',
+        [CLI_PATH, 'setup', '--agent', 'all', '--workspace', root],
+        { env: { ...process.env, HOME: fakeHome } },
+      )
+      expect(setupOut).toContain('claude mcp add')
+      expect(setupOut).toContain('codex mcp add')
+      expect(setupOut).toContain('npx skills add Starfie1d1272/career-compass')
+
+      const agyCfg = JSON.parse(
+        await readFile(join(fakeHome, '.gemini', 'antigravity', 'mcp_config.json'), 'utf8'),
+      ) as { mcpServers: Record<string, { command: string; args: string[] }> }
+      expect(agyCfg.mcpServers['career-compass']).toEqual({
+        command: 'career-compass',
+        args: ['mcp', '--workspace', root],
+      })
+
+      const cursorCfg = JSON.parse(
+        await readFile(join(fakeHome, '.cursor', 'mcp.json'), 'utf8'),
+      ) as { mcpServers: Record<string, { command: string; args: string[] }> }
+      expect(cursorCfg.mcpServers['career-compass']).toEqual({
+        command: 'career-compass',
+        args: ['mcp', '--workspace', root],
+      })
+    } finally {
+      await rm(fakeHome, { recursive: true, force: true })
     }
   })
 })

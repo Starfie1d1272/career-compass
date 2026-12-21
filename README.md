@@ -37,27 +37,32 @@
 > - 直接打开任意 `.resume.yml` 或归档 `applications/<id>/resume.yml` 进入 **简历预览**；
 > - 点击「关注 / 标记已投 / 改阶段」直接写入本地文件，无需消耗模型回合；点击「定制简历 / 模拟面试」直接发送到当前对话。
 
-### 方式二：通用 Agent（Codex / Antigravity / Qoder / Claude Code）
+### 方式二：通用 Agent（Antigravity / Codex / Qoder / Claude Code / Cursor）
 
-1. **挂载 Skill**：将仓库中的 [`skills/career/`](./skills/career/) 目录复制到你所使用的 Agent Skill 目录。
-2. **接入 stdio MCP**（以支持 MCP 的客户端为例）：
+#### 推荐：零配置，一句话交给你的 Agent
 
-```json
-{
-  "mcpServers": {
-    "career-compass": {
-      "command": "career-compass",
-      "args": ["mcp", "--workspace", "/path/to/your/workspace"]
-    }
-  }
-}
-```
+直接把下面这段话发给当前 Agent，它会自动完成 Skill 安装、工作区初始化并拉起本地浏览器工作台（无需手改 JSON、无需配置 MCP）：
 
-3. **打开本地浏览器工作台**（无需 Express / Puppeteer，原生 `window.print()` 保存 PDF）：
+> **“帮我安装 https://github.com/Starfie1d1272/career-compass（用 `npx skills add Starfie1d1272/career-compass` 加载 `career` skill），在当前目录拉起 `career-compass ui --port 4317` 并把地址发给我，然后陪我梳理第一段经历。”**
+
+<details>
+<summary>进阶 / 手动一行命令（可选配置原生 MCP）</summary>
 
 ```bash
-career-compass ui --workspace /path/to/your/workspace --port 4317
+# 1. 一键安装 Skill（支持 70+ Agent：Antigravity / Codex / Qoder / Claude Code / Cursor 等）
+npx skills add Starfie1d1272/career-compass
+
+# 2. （可选）配置原生 MCP，不配也可直接走 CLI 兜底（career-compass exec <tool_name>）
+claude mcp add career-compass -- career-compass mcp --workspace "$(pwd)"   # Claude Code
+codex mcp add career-compass -- career-compass mcp --workspace "$(pwd)"    # Codex
+career-compass setup --agent antigravity --workspace "$(pwd)"              # Antigravity（自动写配置）
+career-compass setup --agent cursor --workspace "$(pwd)"                   # Cursor（自动写配置）
+
+# 3. 启动本地浏览器工作台（原生 window.print() 保存 PDF，SSE 实时同步）
+career-compass ui --workspace "$(pwd)" --port 4317
 ```
+
+</details>
 
 工作台与 Agent 共享同一份本地 `career/` 目录（SSE 实时同步）；需要 Agent 执笔或检索的按钮会一键复制带稳定岗位 ID 的指令，直接粘贴回当前对话即可。
 

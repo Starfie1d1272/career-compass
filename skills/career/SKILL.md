@@ -45,6 +45,14 @@ description: 协助学生从个人真实经历探索校招/实习岗位、比较
 
 ## 写入工具速查
 
+**调用方式**：当前环境已挂载 MCP 工具时优先直接调用 Tool；未配置 MCP 时无需重启或改配置，直接通过终端调用 CLI 兜底：
+
+```bash
+career-compass exec <tool_name> --workspace . --json '<JSON>'
+# 长文本（如 JD 原文、简历 claims）建议走 --stdin：
+# printf '%s' '<JSON>' | career-compass exec <tool_name> --workspace . --stdin
+```
+
 - `career_upsert_job`：保存/更新岗位与 JD 档案，同名缺标识返回 `possible_duplicate`；`stage="applied"` 时自动走归档流程。
 - `career_update_status`：更新关注、进度、跟进日期和下一步；`mark_applied=true` 或 `stage="applied"` 自动走归档。
 - `career_validate_resume`：校验 YAML、计算摘要、核对非空来源摘录并生成纯净 JSON 的 `.evidence.json`。
