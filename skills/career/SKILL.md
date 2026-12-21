@@ -46,12 +46,12 @@ description: 求职、校招、实习、改简历、JD 分析、投递追踪与�
 
 ## 写入工具速查
 
-**调用方式**：当前环境已挂载 MCP 工具时优先直接调用 Tool；未配置 MCP 时无需重启或改配置，直接通过终端调用 CLI 兜底（若 `career-compass` 未在 PATH 中，改用 `npx -y github:Starfie1d1272/career-compass exec ...`）：
+**调用方式**：当前环境已挂载 MCP 工具时优先直接调用 Tool；未配置 MCP 时可直接调用本机已安装的 CLI 兜底（若本机尚未安装 `career-compass`，先提示用户按仓库 README 安装后再执行）：
 
 ```bash
 career-compass exec <tool_name> --workspace . --json '<JSON>'
-# 未全局安装时：
-# npx -y github:Starfie1d1272/career-compass exec <tool_name> --workspace . --stdin
+# 长文本参数可用标准输入传入：
+# career-compass exec <tool_name> --workspace . --stdin
 ```
 
 - `career_upsert_job`：保存/更新岗位与 JD 档案，同名缺标识返回 `possible_duplicate`；`stage="applied"` 自动归档。
