@@ -7,11 +7,11 @@
 
 ---
 
-## 效果预览（待真机实测补入）
+## 效果预览
 
 | 简历预览 · 点击要点查出处 | 岗位看板 · 状态与跟进 |
 | :---: | :---: |
-| ![待补入：简历预览点击要点查看 experiences 原文摘录](./docs/screenshots/resume-evidence-placeholder.png) | ![待补入：岗位看板与详情抽屉](./docs/screenshots/jobs-board-placeholder.png) |
+| ![简历预览点击要点查看 experiences 原文摘录](./docs/screenshots/resume-evidence.png) | ![岗位看板与详情抽屉](./docs/screenshots/jobs-board.png) |
 | *点击任意简历要点定位原始经历摘录；无依据陈述自动折叠拦截。* | *按截止日与跟进日排序，详情抽屉展示结论、摘要与历史申请。* |
 
 ---
