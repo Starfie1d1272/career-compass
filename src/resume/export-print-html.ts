@@ -6,13 +6,17 @@
 import type { RenderModel } from './models.ts'
 import { formatDate, formatDateRange } from './format-date.ts'
 import { escapeHtml, renderInlineMd } from './inline-md.ts'
-import { DEFAULT_LAYOUT_OPTIONS, resolveLayoutTokens } from './layout.ts'
+import { DEFAULT_LAYOUT_OPTIONS, resolveLayoutTokens, type LayoutOptions } from './layout.ts'
 import { buildHeaderContactParts, isSafeImageSrc } from './resume-parts.ts'
 import { getResumeTemplate } from './templates.ts'
 
-export function buildStandalonePrintHtml(model: RenderModel): string {
+export function buildStandalonePrintHtml(
+  model: RenderModel,
+  layout: LayoutOptions = DEFAULT_LAYOUT_OPTIONS,
+): string {
   const template = getResumeTemplate(model.templateId)
-  const tokens = resolveLayoutTokens(DEFAULT_LAYOUT_OPTIONS)
+  const tokens = resolveLayoutTokens(layout)
+  const pageMarginMm = Number(((tokens.page.marginPx * 25.4) / 96).toFixed(2))
   const title = escapeHtml(model.documentTitle || model.header.name || 'Resume')
 
   const contactParts = buildHeaderContactParts(model.header)
@@ -127,7 +131,7 @@ export function buildStandalonePrintHtml(model: RenderModel): string {
   <meta charset="utf-8" />
   <title>${title}</title>
   <style>
-    @page { size: A4 portrait; margin: 11.5mm; }
+    @page { size: A4 portrait; margin: ${pageMarginMm}mm; }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -198,7 +202,7 @@ export function buildStandalonePrintHtml(model: RenderModel): string {
     .sub { font-size: ${tokens.font.meta}px; color: ${template.colors.meta}; margin-left: 8px; }
     .date { font-size: ${tokens.font.meta}px; color: ${template.colors.meta}; white-space: nowrap; }
     .bullets { margin: 2px 0 0; padding: 0; list-style: none; }
-    .bullets li { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 2px; }
+    .bullets li { display: flex; gap: 6px; align-items: flex-start; margin-bottom: ${tokens.bulletMarginBottom}px; }
     .bullets .marker { color: ${template.colors.meta}; flex-shrink: 0; }
     .kw { font-size: ${tokens.font.meta - 0.5}px; color: ${template.colors.subtle}; margin-top: 2px; }
     .kv { display: flex; gap: 8px; align-items: baseline; }

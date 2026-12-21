@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
+  applyLayoutPreset,
   buildStandalonePrintHtml,
   compileResumeDocument,
+  LAYOUT_PRESET_ITEMS,
   parseResumeYaml,
   ResumeRenderer,
   type EvidenceStatus,
+  type LayoutPresetId,
 } from '../resume/index.ts'
 import type { EvidenceFile } from '../core/evidence.ts'
 import type { CareerUiAdapter } from './adapter.ts'
@@ -118,6 +121,9 @@ export function ResumePreviewView({
   const [activePointer, setActivePointer] = useState<string | null>(null)
   const [activeText, setActiveText] = useState<string>('')
   const [printNotice, setPrintNotice] = useState<string | null>(null)
+  const [layoutPreset, setLayoutPreset] = useState<LayoutPresetId>('balanced')
+
+  const layoutOptions = useMemo(() => applyLayoutPreset(layoutPreset), [layoutPreset])
 
   const rawYaml = useMemo(() => {
     if (!rawBytes) return ''
@@ -289,13 +295,13 @@ export function ResumePreviewView({
   const driftMessage = activePointer ? driftedPointers.get(activePointer) : undefined
 
   const handlePrint = () => {
-    const html = buildStandalonePrintHtml(model)
+    const html = buildStandalonePrintHtml(model, layoutOptions)
     const ok = triggerIsolatedPrint(html)
     setPrintNotice(ok ? '已调起隔离打印视图（不含宿主界面与证据标记）。' : '无法调起打印，请使用“导出 HTML”。')
   }
 
   const handleExportHtml = () => {
-    const html = buildStandalonePrintHtml(model)
+    const html = buildStandalonePrintHtml(model, layoutOptions)
     const safeName = (model.documentTitle || model.header.name || 'resume').replace(/[^\p{L}\p{N}_-]+/gu, '-')
     downloadHtmlFile(html, `${safeName}.print.html`)
     setPrintNotice('已导出自包含打印 HTML，可在系统浏览器打开后打印为 PDF。')
@@ -317,6 +323,23 @@ export function ResumePreviewView({
           )}
         </div>
         <div className="dsh-career-toolbar-right">
+          <div className="dsh-career-preset-group" role="group" aria-label="排版密度">
+            {LAYOUT_PRESET_ITEMS.map((item) => {
+              const active = layoutPreset === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`layout-preset-${item.id}`}
+                  aria-pressed={active}
+                  className={`dsh-career-chip${active ? ' is-active' : ''}`}
+                  onClick={() => setLayoutPreset(item.id)}
+                >
+                  {item.label}
+                </button>
+              )
+            })}
+          </div>
           <button type="button" className="dsh-career-btn dsh-career-btn-primary" onClick={handlePrint}>
             保存 PDF
           </button>
@@ -376,6 +399,7 @@ export function ResumePreviewView({
       <div className="dsh-career-canvas">
         <ResumeRenderer
           model={model}
+          layout={layoutOptions}
           pointerStatus={pointerStatus}
           activePointer={activePointer}
           onSelectPointer={(pointer, text) => {

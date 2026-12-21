@@ -14,7 +14,8 @@ description: 协助学生从个人真实经历探索校招/实习岗位、比较
 | 初次导入旧简历 PDF、口述经历、整理 `experiences/` | `references/onboarding.md` | 提取本人贡献、产出与来源；不猜测缺失事实 |
 | 探索方向、搜索真实 JD、多岗对照、根据反馈改下一轮搜索 | `references/discovery.md` | 调用 `career_upsert_job` 保存真实 JD 与对照反馈；找不到就保留缺口 |
 | 核对届别、到岗、实习转正、志愿互斥、内推顺序 | `references/campus-recruitment.md` | 查当期官方来源，区分硬条件与优先项 |
-| 定制/修改简历、核验数字与证据、准备模拟面试 | `references/resume-and-interview.md` | 调用 `career_validate_resume` 校验并生成 `.evidence.json` |
+| 定制/修改简历、核验数字与证据、准备模拟面试 | `references/resume-and-interview.md` | 按岗位反向定制并调用 `career_validate_resume` 生成 `.evidence.json` |
+| 撰写或润色中英文简历正文与 bullet | `references/resume-writing-guide.md` | 写稿与定稿审校前必读：XYZ/PAR、诚实量化、去 AI 味、中英规范与自查清单 |
 
 允许从任意阶段进入或返回。
 

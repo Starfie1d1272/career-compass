@@ -36,6 +36,7 @@ function renderBulletRow(
     activePointer?: string | null
     onSelectPointer?: (pointer: string, text: string) => void
     printMode?: boolean
+    bulletMarginBottom?: number
   },
 ): ReactNode {
   const status = !opts.printMode ? (opts.pointerStatus?.get(bullet.pointer) ?? 'none') : 'none'
@@ -46,7 +47,7 @@ function renderBulletRow(
     display: 'flex',
     gap: 6,
     alignItems: 'flex-start',
-    marginBottom: 2,
+    marginBottom: opts.bulletMarginBottom ?? 2,
     borderRadius: 3,
     padding: interactive ? '1px 3px' : 0,
     marginLeft: interactive ? -3 : 0,
@@ -339,7 +340,13 @@ export function ResumeRenderer({
 }: ResumeRendererProps): ReactNode {
   const template = getResumeTemplate(model.templateId)
   const tokens = resolveLayoutTokens(layout)
-  const bulletOpts = { pointerStatus, activePointer, onSelectPointer, printMode }
+  const bulletOpts = {
+    pointerStatus,
+    activePointer,
+    onSelectPointer,
+    printMode,
+    bulletMarginBottom: tokens.bulletMarginBottom,
+  }
 
   const contactParts = buildHeaderContactParts(model.header)
   const photoSrc = isSafeImageSrc(model.header.photo) ? model.header.photo!.trim() : null

@@ -95,6 +95,12 @@
   border-color: #2563eb;
   color: #2563eb;
 }
+.dsh-career-preset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+}
 .dsh-career-select {
   font-size: 12px;
   padding: 3px 6px;
