@@ -47,12 +47,12 @@ export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
 
 export const COMPACT_LAYOUT_OPTIONS: LayoutOptions = {
   enabled: true,
-  spacingScale: 0.8,
-  fontScale: 0.95,
-  lineHeightScale: 0.95,
-  bulletGapScale: 0.85,
-  pageMarginPx: 32,
-  marginPx: 32,
+  spacingScale: 0.92,
+  fontScale: 1.0,
+  lineHeightScale: 1.0,
+  bulletGapScale: 0.92,
+  pageMarginPx: 40,
+  marginPx: 40,
 }
 
 export const AIRY_LAYOUT_OPTIONS: LayoutOptions = {

@@ -36,7 +36,7 @@ describe('A4 layout tokens and density presets', () => {
     const balanced = resolveLayoutTokens(applyLayoutPreset('balanced'))
     const airy = resolveLayoutTokens(applyLayoutPreset('airy'))
 
-    expect(compact.page.marginPx).toBe(32)
+    expect(compact.page.marginPx).toBe(40)
     expect(balanced.page.marginPx).toBe(48)
     expect(airy.page.marginPx).toBe(52)
 
@@ -87,8 +87,8 @@ sections:
     const balancedHtml = buildStandalonePrintHtml(model, applyLayoutPreset('balanced'))
     const airyHtml = buildStandalonePrintHtml(model, applyLayoutPreset('airy'))
 
-    expect(compactHtml).toContain('margin: 8.47mm;')
-    expect(compactHtml).toContain('font-size: 9px;')
+    expect(compactHtml).toContain('margin: 10.58mm;')
+    expect(compactHtml).toContain('font-size: 9.5px;')
     expect(balancedHtml).toContain('margin: 12.7mm;')
     expect(balancedHtml).toContain('font-size: 10.5px;')
     expect(airyHtml).toContain('margin: 13.76mm;')

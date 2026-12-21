@@ -233,21 +233,25 @@ function buildRecommendation(
   overflowPx: number,
   fillRatio: number,
   orphanCount: number,
-  preset: LayoutPresetId,
 ): string {
-  const orphanHint = orphanCount > 0 ? `；另有 ${orphanCount} 条疑似孤行 bullet，建议微调措辞收齐末行` : ''
+  const orphanHint = orphanCount > 0 ? `；另有 ${orphanCount} 条孤行 bullet，建议微调措辞收齐末行` : ''
   if (pageCount > 1 || overflowPx > 0) {
     if (overflowPx > 0) {
-      const compactHint = preset === 'compact' ? '已处于紧凑预设，建议精简次要内容' : '建议先精简 1–2 行或切到 compact 预设再重测'
-      return `超出一页 ${overflowPx}px，${compactHint}${orphanHint}`
+      return `超出一页 ${overflowPx}px，建议精简 1–2 句冗余措辞后重跑校验与 inspect-layout，直到默认档刚好 1 页${orphanHint}`
     }
-    return `当前分为 ${pageCount} 页，建议先精简内容或切到 compact 预设再重测${orphanHint}`
+    return `当前分为 ${pageCount} 页，建议精简次要内容后重测，直到默认档刚好 1 页${orphanHint}`
   }
   const pct = Math.round(fillRatio * 100)
-  if (fillRatio >= 0.75) {
-    return `单页占满 ${pct}%，可直接交付${orphanHint}`
+  if (fillRatio < 0.8) {
+    return `单页占满 ${pct}%（偏空），建议补强旗舰项目的动作与可验证细节至 85–95%${orphanHint}`
   }
-  return `单页占满 ${pct}%（偏空），建议补充旗舰项目细节或切到 airy 预设${orphanHint}`
+  if (orphanCount > 0) {
+    return `单页占满 ${pct}%，有 ${orphanCount} 条孤行 bullet，建议微调措辞收齐末行后再交付`
+  }
+  if (fillRatio >= 0.85) {
+    return `单页占满 ${pct}%，0 孤行，可直接交付`
+  }
+  return `单页占满 ${pct}%，0 孤行，可直接交付（也可适度补充旗舰项目细节至 85–95%）`
 }
 
 export async function inspectResumeLayout(
@@ -376,7 +380,6 @@ export async function inspectResumeLayout(
       rawMetrics.overflowPx,
       rawMetrics.fillRatio,
       rawMetrics.orphanBullets.length,
-      preset,
     )
 
     return {
