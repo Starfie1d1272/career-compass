@@ -19,19 +19,20 @@
 
 ## 两种使用方式
 
-### 方式一：DSH Desktop 原生插件（一键安装，双面板直连对话）
+### 方式一：DSH Desktop 原生插件（界面一键安装，双面板直连对话）
 
-从 [GitHub Releases](https://github.com/Starfie1d1272/career-compass/releases) 下载最新的预构建 `career-compass-<version>.tgz`，然后安装到你的 DSH Desktop profile：
+1. 打开 [GitHub Releases](https://github.com/Starfie1d1272/career-compass/releases)，复制最新 `career-compass-<version>.tgz` 的下载链接（或下载到本地后记下其绝对路径）。
+2. 在 DSH Desktop 中打开 **插件 → + 添加插件**，直接粘贴该 `.tgz` 链接（或本地绝对路径），点击**安装**并在完成后点击**立即启用**。
 
-```bash
-# 下载后本地安装
-dsh plugin --profile <your-profile> add ./career-compass-<version>.tgz
-```
-
-重启 DSH Desktop 后即可在工作区中：
-- 从右侧栏引导入口打开 **岗位看板**；
-- 直接打开任意 `.resume.yml` 或归档 `applications/<id>/resume.yml` 进入 **简历预览**；
-- 点击「关注 / 标记已投 / 改阶段」直接写入本地文件，无需消耗模型回合；点击「定制简历 / 模拟面试」直接发送到当前对话。
+> **提示**：也可以改用命令行安装（可选）：
+> ```bash
+> dsh plugin --profile <your-profile> add /path/to/career-compass-<version>.tgz
+> ```
+>
+> 启用后即可在工作区中：
+> - 从右侧栏引导入口打开 **岗位看板**；
+> - 直接打开任意 `.resume.yml` 或归档 `applications/<id>/resume.yml` 进入 **简历预览**；
+> - 点击「关注 / 标记已投 / 改阶段」直接写入本地文件，无需消耗模型回合；点击「定制简历 / 模拟面试」直接发送到当前对话。
 
 ### 方式二：通用 Agent（Codex / Antigravity / Qoder / Claude Code）
 
