@@ -382,7 +382,7 @@ export function ResumePreviewView({
             </span>
           )}
           <span className="dsh-career-meta" role="status">
-            {copyNotice || '悬停要点可复制引用，点击正文看出处'}
+            {copyNotice || '悬停要点，左侧复制引用，右侧查看出处'}
           </span>
           {evidenceState.status === 'stale' && (
             <span className="dsh-career-reminder" data-testid="evidence-stale-banner">

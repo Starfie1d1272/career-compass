@@ -95,7 +95,7 @@ function renderBulletRow(
           {opts.onCopyReference && (
             <button
               type="button"
-              className="dsh-career-row-action is-copy"
+              className="dsh-career-bullet-action is-copy"
               title="复制引用，粘贴回 AI 对话"
               aria-label={`复制引用：${bullet.text}`}
               onClick={(event) => {
@@ -103,20 +103,27 @@ function renderBulletRow(
                 opts.onCopyReference?.(bullet.pointer)
               }}
             >
-              引用
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="8" y="8" width="13" height="13" rx="2.5" />
+                <path d="M15.5 5V4.5A2 2 0 0 0 13.5 2.5h-9a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2H5" />
+              </svg>
             </button>
           )}
           <button
             type="button"
-            className="dsh-career-row-action is-source"
-            title={status === 'needs_review' ? '待核对来源' : '查看出处'}
+            className="dsh-career-bullet-action is-source"
+            title={status === 'needs_review' ? '查看出处（待核对）' : '查看出处'}
             aria-label={`查看出处：${bullet.text}`}
             onClick={(event) => {
               event.stopPropagation()
               opts.onSelectPointer?.(bullet.pointer, bullet.text)
             }}
           >
-            出处
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14" />
+            </svg>
           </button>
         </>
       )}
