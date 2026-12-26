@@ -1,11 +1,12 @@
 import { createInterface } from 'node:readline'
 import { stripUndefinedDeep } from '../core/io.ts'
 import { CORE_TOOL_SPECS } from '../core/tool-specs.ts'
+import { VERSION } from '../core/version.ts'
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05'
 export const MCP_SERVER_INFO = {
   name: 'career-compass',
-  version: '0.2.0',
+  version: VERSION,
 } as const
 
 export interface JsonRpcRequest {

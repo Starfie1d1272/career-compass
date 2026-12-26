@@ -1,29 +1,13 @@
-import { readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CORE_TOOL_SPECS } from '../core/tool-specs.ts'
+import { VERSION } from '../core/version.ts'
 import { startMcpServer } from '../mcp/server.ts'
 import { inspectResumeLayout } from '../resume/inspect-layout.ts'
 import type { LayoutPresetId } from '../resume/layout.ts'
 import { createWebWorkbenchServer } from '../web/server.ts'
-
-function readPackageVersion(): string {
-  try {
-    const here = dirname(fileURLToPath(import.meta.url))
-    const pkgPath = here.endsWith('/lib') || here.endsWith('\\lib')
-      ? resolve(here, '..', 'package.json')
-      : resolve(here, '..', '..', 'package.json')
-    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string }
-    if (pkg.version) return pkg.version
-  } catch {
-    // ignore
-  }
-  return '0.0.0'
-}
-
-const VERSION = readPackageVersion()
 
 function getFlagValue(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag)
