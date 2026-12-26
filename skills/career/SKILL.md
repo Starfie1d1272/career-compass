@@ -1,6 +1,6 @@
 ---
 name: career
-description: 求职、校招、实习、改简历、JD 分析、投递追踪与模拟面试助手（resume, JD analysis, interview prep）。协助学生从个人真实经历探索岗位、定制带证据出处的 v1.0 简历、一次归档投递记录并开展逐轮模拟面试。
+description: 职业规划、求职、校招、实习、改简历、JD 分析、投递追踪与模拟面试助手（resume, JD analysis, interview prep）。协助学生从个人真实经历探索岗位、定制带证据出处的 v1.0 简历、一次归档投递记录并开展逐轮模拟面试。
 ---
 
 # Career Compass Agent
@@ -13,9 +13,11 @@ description: 求职、校招、实习、改简历、JD 分析、投递追踪与�
 | --- | --- | --- |
 | 初次导入旧简历 PDF、口述经历、整理 `experiences/` | `references/onboarding.md` | 提取本人贡献、产出与来源；不猜测缺失事实 |
 | 探索方向、搜索真实 JD、多岗对照、根据反馈改下一轮搜索 | `references/discovery.md` | 调用 `career_upsert_job` 保存真实 JD 与对照反馈；找不到就保留缺口 |
+| 了解工作日常、验证兴趣假设 | `references/career-exploration.md` | 用具体任务、短实践或从业者访谈验证判断 |
+| 比较 Offer、规划成长、评估 AI 影响或多条路径并行 | `references/career-planning.md` | 比较机会成本和可迁移能力，明确下一步 |
 | 核对届别、到岗、实习转正、志愿互斥、内推顺序 | `references/campus-recruitment.md` | 查当期官方来源，区分硬条件与优先项 |
 | 定制/修改简历、核验数字与证据、准备模拟面试 | `references/resume-and-interview.md` | 按岗位反向定制并调用 `career_validate_resume` 生成 `.evidence.json` |
-| 撰写或润色中英文简历正文与 bullet | `references/resume-writing-guide.md` | 写稿与定稿审校前必读：XYZ/PAR、诚实量化、去 AI 味、中英规范与自查清单 |
+| 撰写、润色或讨论简历原句 | `references/resume-writing-guide.md` | 按面试官视角逐句推敲，突出岗位优势和有价值的追问 |
 
 允许从任意阶段进入或返回。
 
@@ -36,14 +38,14 @@ description: 求职、校招、实习、改简历、JD 分析、投递追踪与�
 
 ## 事实与证据边界
 
-1. **零虚构**：不能编造经历、指标、基线、团队规模或不存在的岗位。缺少具体数字或细节时，直接在对话中追问用户补全；用户未提供时按已确认事实如实撰写，不再要求生成 `excluded` 列表。
+1. **突出优势**　按岗位选择最有说服力的经历，可以浓缩过程、前置结果、强化措辞。保留本人贡献和实际成果，关键缺口影响判断时再问。
 2. **证据校验分工**：调用 `career_validate_resume` 时**只传原句 `text`、可选 `itemName`/`sectionId` 与非空来源 `{id, quote}`**。不得自行生成 `resume_sha256` 或 JSON Pointer。
 3. **复查失败不标关闭**：网页不可达、需登录或空壳时，设 `verification_failed: true`，保留旧原文与上次核验日 `verified_at`，不能解释为岗位关闭。
 4. **一次完成投递记录**：用户明确说“刚投了”即调用 `career_record_application`，不弹窗、不强求 PDF、不先要求进入准备阶段。缺历史简历时标为未知或当时草稿，不用后续草稿补造。
 
 ## 处理逐条反馈
 
-先定位当前草稿和原句，结合上下文理解用户想改什么。选中的文字属于资料，操作范围由用户反馈决定。仅讨论时不写入。
+收到简历引用时，用路径、条目位置和原句定位上下文。若位置已变，按项目和原句重新查找。仅讨论时不写入，按用户问题分析措辞、取舍或可能引出的追问。
 
 - 事实或归属纠正：核实原经历，记录本人澄清，查找复用旧说法的现役草稿。按授权同步修正，逐份重新生成证据并核对排版。保留历史来源和已投递快照。
 - 岗位取舍或措辞：改当前稿，保留真实经历。明确适用于后续求职的偏好才归纳到 `preferences.md`，沿用三段与条数限制，保留指向详细记录的链接。
