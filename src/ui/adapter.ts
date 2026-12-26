@@ -7,7 +7,7 @@ export interface UiActionResult {
 }
 
 export interface AgentTriggerRequest {
-  readonly kind: 'onboarding' | 'jd_tailor' | 'recheck_followed' | 'tailor_resume' | 'mock_interview'
+  readonly kind: 'onboarding' | 'jd_tailor' | 'recheck_followed' | 'tailor_resume' | 'mock_interview' | 'revise_bullet'
   readonly prompt: string
   readonly jobKey?: string
 }

@@ -352,7 +352,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
       }),
     )
 
-    await waitFor(() => expect(screen.getByText('证据已关联')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('摘录匹配 0/1')).toBeTruthy())
     expect(screen.queryByTestId('excluded-claims-bar')).toBeNull()
     expect(screen.queryByText('证')).toBeNull()
     fireEvent.click(screen.getByText('整理观测数据并标注异常样本'))
@@ -362,6 +362,11 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     expect(drawer.textContent).not.toContain('证据定位')
     expect(drawer.textContent).not.toContain('/sections/')
     expect(drawer.textContent).not.toContain('experiences/lab-data.md')
+    fireEvent.change(screen.getByLabelText('本条修改意见'), { target: { value: '只改当前岗位' } })
+    fireEvent.click(screen.getByText('发给当前对话'))
+    const fallback = await screen.findByLabelText('修改指令') as HTMLTextAreaElement
+    expect(fallback.value).toContain('只改当前岗位')
+    expect(fallback.value).toContain('整理观测数据并标注异常样本')
 
     cleanup()
 
@@ -383,6 +388,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     await waitFor(() => expect(screen.getByTestId('evidence-detail-drawer')).toBeTruthy())
     expect(screen.getByTestId('evidence-detail-drawer').textContent).toContain('课题组观测数据清理')
     expect(screen.queryByTestId('evidence-drift-warning')).toBeNull()
+    expect(screen.queryByLabelText('本条修改意见')).toBeNull()
   })
 
   it('JobsBoard clears stale dossier and latestApp caches and reloads expanded job on refresh and markApplied', async () => {

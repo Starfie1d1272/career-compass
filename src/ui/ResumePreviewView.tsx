@@ -3,6 +3,7 @@ import {
   applyLayoutPreset,
   buildStandalonePrintHtml,
   compileResumeDocument,
+  enumerateVisibleBullets,
   LAYOUT_PRESET_ITEMS,
   parseResumeYaml,
   ResumeRenderer,
@@ -108,6 +109,60 @@ function downloadHtmlFile(html: string, filename: string): void {
   URL.revokeObjectURL(url)
 }
 
+function BulletFeedback({ adapter, path, text, pointer }: {
+  adapter: CareerUiAdapter
+  path: string
+  text: string
+  pointer: string
+}) {
+  const [note, setNote] = useState('')
+  const [pending, setPending] = useState(false)
+  const [message, setMessage] = useState('')
+  const [manualPrompt, setManualPrompt] = useState('')
+
+  const submit = async () => {
+    const prompt = [
+      '请用 career Skill 处理这条简历反馈。先核对当前原句，若已变更请重新定位。',
+      JSON.stringify({ path, pointer, text }),
+      '仅按反馈修改。事实纠正同步经历源并检查相关草稿，岗位取舍仅改目标稿。保留投递快照，重新校验证据和排版。',
+      '我的反馈：' + note.trim(),
+    ].join('\n')
+    setPending(true)
+    setManualPrompt('')
+    try {
+      const result = await adapter.triggerAgent({ kind: 'revise_bullet', prompt })
+      setMessage(result.message)
+      if (!result.ok || result.mode === 'copied') setManualPrompt(prompt)
+    } catch {
+      setMessage('发送失败，可复制下面的指令。')
+      setManualPrompt(prompt)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="dsh-career-feedback">
+      <textarea
+        aria-label="本条修改意见"
+        placeholder="指出事实偏差，或说明这条为什么不适合当前岗位"
+        value={note}
+        disabled={pending}
+        onChange={(event) => {
+          setNote(event.target.value)
+          setMessage('')
+          setManualPrompt('')
+        }}
+      />
+      <button type="button" className="dsh-career-btn" disabled={pending || !note.trim()} onClick={submit}>
+        {adapter.mode === 'web' ? '复制修改指令' : '发给当前对话'}
+      </button>
+      {message && <div role="status">{message}</div>}
+      {manualPrompt && <textarea aria-label="修改指令" readOnly value={manualPrompt} />}
+    </div>
+  )
+}
+
 export function ResumePreviewView({
   resumeRelPath,
   rawBytes,
@@ -120,7 +175,6 @@ export function ResumePreviewView({
   const [evidenceRaw, setEvidenceRaw] = useState<string | null>(null)
   const [expCache, setExpCache] = useState<Record<string, string | null>>({})
   const [activePointer, setActivePointer] = useState<string | null>(null)
-  const [activeText, setActiveText] = useState<string>('')
   const [printNotice, setPrintNotice] = useState<string | null>(null)
   const [layoutPreset, setLayoutPreset] = useState<LayoutPresetId>('balanced')
   const [paginationMetrics, setPaginationMetrics] = useState<PaginationMetrics | null>(null)
@@ -173,6 +227,16 @@ export function ResumePreviewView({
     return parseResumeYaml(rawYaml)
   }, [rawBytes, rawYaml])
 
+  const bullets = useMemo(
+    () => parsed?.ok ? enumerateVisibleBullets(parsed.document) : [],
+    [parsed],
+  )
+  const activeText = bullets.find((bullet) => bullet.pointer === activePointer)?.text
+
+  useEffect(() => {
+    setActivePointer(null)
+  }, [resumeRelPath, rawYaml])
+
   const model = useMemo(() => {
     if (!parsed || !parsed.ok) return null
     return compileResumeDocument(parsed.document)
@@ -184,10 +248,11 @@ export function ResumePreviewView({
     }
     try {
       const file = JSON.parse(evidenceRaw) as EvidenceFile
-      if (!file || typeof file !== 'object' || !file.resume_sha256) {
+      if (!file?.resume_sha256 || !Array.isArray(file.claims)) {
         return { status: 'invalid' as const, file: null }
       }
-      if (yamlHash && file.resume_sha256 !== yamlHash) {
+      if (!yamlHash) return { status: 'loading' as const, file: null }
+      if (file.resume_sha256 !== yamlHash) {
         return { status: 'stale' as const, file: null }
       }
       return { status: 'valid' as const, file }
@@ -206,27 +271,26 @@ export function ResumePreviewView({
         if (src.id) sourceIds.add(src.id)
       }
     }
-    const missingIds = [...sourceIds].filter((id) => !(id in expCache))
-    if (missingIds.length === 0) return
-
     let cancelled = false
-    void Promise.all(
-      missingIds.map(async (id) => {
-        const text = await adapter.readText(`career/experiences/${id}.md`)
-        return [id, text] as const
-      }),
-    ).then((entries) => {
-      if (cancelled) return
-      setExpCache((prev) => {
-        const next = { ...prev }
-        for (const [id, text] of entries) next[id] = text
-        return next
-      })
+    setExpCache({})
+    const disposers = Array.from(sourceIds, (id) => {
+      const path = `career/experiences/${id}.md`
+      let version = 0
+      const refresh = async () => {
+        const request = ++version
+        const text = await adapter.readText(path).catch(() => null)
+        if (!cancelled && request === version) {
+          setExpCache((prev) => ({ ...prev, [id]: text }))
+        }
+      }
+      void refresh()
+      return isArchived ? undefined : adapter.watchPath(path, refresh)
     })
     return () => {
       cancelled = true
+      for (const dispose of disposers) dispose?.()
     }
-  }, [adapter, evidenceState, expCache, isArchived])
+  }, [adapter, evidenceState, isArchived])
 
   const { pointerStatus, driftedPointers } = useMemo(() => {
     const map = new Map<string, EvidenceStatus>()
@@ -234,8 +298,9 @@ export function ResumePreviewView({
     if (evidenceState.status !== 'valid' || !evidenceState.file) {
       return { pointerStatus: map, driftedPointers: drifted }
     }
-    for (const claim of evidenceState.file.claims ?? []) {
-      if (!claim.pointer) continue
+    for (const bullet of bullets) map.set(bullet.pointer, 'needs_review')
+    for (const claim of evidenceState.file.claims) {
+      if (!claim.pointer || !map.has(claim.pointer)) continue
       const sources = Array.isArray(claim.sources) ? claim.sources : []
       if (!claim.verified || sources.length === 0 || sources.some((s) => !(s.quote ?? '').trim())) {
         map.set(claim.pointer, 'needs_review')
@@ -244,7 +309,10 @@ export function ResumePreviewView({
       if (!isArchived) {
         let driftReason: string | null = null
         for (const src of sources) {
-          if (!(src.id in expCache)) continue
+          if (!(src.id in expCache)) {
+            driftReason = '正在读取经历原文…'
+            break
+          }
           const expText = expCache[src.id]
           const expLabel = extractExperienceTitle(expText, src.id)
           if (expText === null) {
@@ -265,7 +333,7 @@ export function ResumePreviewView({
       map.set(claim.pointer, 'verified')
     }
     return { pointerStatus: map, driftedPointers: drifted }
-  }, [evidenceState, expCache, isArchived])
+  }, [bullets, evidenceState, expCache, isArchived])
 
   const selectedClaim = useMemo(() => {
     if (!activePointer || evidenceState.status !== 'valid' || !evidenceState.file) return null
@@ -294,6 +362,7 @@ export function ResumePreviewView({
     )
   }
 
+  const linkedCount = bullets.filter((bullet) => pointerStatus.get(bullet.pointer) === 'verified').length
   const driftMessage = activePointer ? driftedPointers.get(activePointer) : undefined
 
   const handlePrint = () => {
@@ -332,7 +401,9 @@ export function ResumePreviewView({
             )
           )}
           {evidenceState.status === 'valid' && (
-            <span className="dsh-career-badge-ok">证据已关联</span>
+            <span className={linkedCount === bullets.length ? 'dsh-career-badge-ok' : 'dsh-career-reminder'}>
+              摘录匹配 {linkedCount}/{bullets.length}
+            </span>
           )}
           {evidenceState.status === 'stale' && (
             <span className="dsh-career-reminder" data-testid="evidence-stale-banner">
@@ -369,13 +440,13 @@ export function ResumePreviewView({
 
       {printNotice && <div className="dsh-career-notice">{printNotice}</div>}
 
-      {activePointer && (
+      {activePointer && activeText && (
         <div className="dsh-career-evidence-drawer" data-testid="evidence-detail-drawer">
           <div className="dsh-career-evidence-head">
             <strong className="dsh-career-evidence-title">
-              {selectedClaim && selectedClaim.sources.length === 1
+              {selectedClaim && selectedClaim.sources?.length === 1
                 ? extractExperienceTitle(expCache[selectedClaim.sources[0].id], selectedClaim.sources[0].id)
-                : selectedClaim && selectedClaim.sources.length > 1
+                : selectedClaim && selectedClaim.sources?.length > 1
                   ? '经历原文出处'
                   : '原文出处'}
             </strong>
@@ -383,11 +454,21 @@ export function ResumePreviewView({
               关闭
             </button>
           </div>
+          <strong>{activeText}</strong>
+          {!isArchived && (
+            <BulletFeedback
+              key={activePointer}
+              adapter={adapter}
+              path={resumeRelPath}
+              pointer={activePointer}
+              text={activeText}
+            />
+          )}
           {selectedClaim ? (
             <div>
-              {selectedClaim.sources.map((src, i) => (
+              {(selectedClaim.sources ?? []).map((src, i) => (
                 <div key={i} className="dsh-career-quote">
-                  {selectedClaim.sources.length > 1 && (
+                  {selectedClaim.sources?.length > 1 && (
                     <div className="dsh-career-meta">
                       {extractExperienceTitle(expCache[src.id], src.id)}
                     </div>
@@ -408,7 +489,7 @@ export function ResumePreviewView({
             <div className="dsh-career-meta">
               {evidenceState.status === 'stale'
                 ? '证据摘要与当前正文不符，请重新运行校验更新。'
-                : `待核对：该陈述“${activeText}”暂无唯一证据映射。`}
+                : '该要点尚未关联唯一来源。'}
             </div>
           )}
         </div>
@@ -420,10 +501,7 @@ export function ResumePreviewView({
           layout={layoutOptions}
           pointerStatus={pointerStatus}
           activePointer={activePointer}
-          onSelectPointer={(pointer, text) => {
-            setActivePointer(pointer)
-            setActiveText(text)
-          }}
+          onSelectPointer={setActivePointer}
           onMetricsChange={setPaginationMetrics}
         />
       </div>

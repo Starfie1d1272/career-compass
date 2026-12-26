@@ -101,7 +101,7 @@ sections:
       'utf8',
     )
 
-    const yamlWithTrailingNewline = `schema:\n  version: "1.0"\ndocument:\n  title: 证据测试\n  language: zh-hans\nbasics:\n  name: 林晓\n  email: lin@example.invalid\n  url: https://lin.example.invalid\n  photo: https://lin.example.invalid/avatar.png\n  profiles:\n    - network: GitHub\n      username: linxiao\n      url: https://github.com/linxiao\nsections:\n  - id: projects\n    type: projects\n    items:\n      - name: 项目甲\n        startDate: "2025-01"\n        summary:\n          - 有效摘录要点\n          - 空来源要点\n          - 空摘录要点\n`
+    const yamlWithTrailingNewline = `schema:\n  version: "1.0"\ndocument:\n  title: 证据测试\n  language: zh-hans\nbasics:\n  name: 林晓\n  email: lin@example.invalid\n  url: https://lin.example.invalid\n  photo: https://lin.example.invalid/avatar.png\n  profiles:\n    - network: GitHub\n      username: linxiao\n      url: https://github.com/linxiao\nsections:\n  - id: projects\n    type: projects\n    items:\n      - name: 项目甲\n        startDate: "2025-01"\n        summary:\n          - 有效摘录要点\n          - 空来源要点\n          - 空摘录要点\n          - 未关联要点\n`
     const resumePath = join(root, 'career', 'resumes', 'job-1.resume.yml')
     await writeFile(resumePath, yamlWithTrailingNewline, 'utf8')
 
@@ -144,7 +144,9 @@ sections:
     expect(res.evidence.needs_review.map((n) => n.reason)).toEqual([
       'missing_source',
       'empty_quote',
+      'missing_claim',
     ])
+    expect(res.evidence.needs_review.at(-1)?.candidates).toEqual(['/sections/0/items/0/summary/3'])
 
     // P1 #8: photo, personal website URL, and social link appear in standalone print HTML
     const parsed = parseResumeYaml(yamlWithTrailingNewline)

@@ -42,6 +42,7 @@ export interface ResolvedEvidenceClaim {
 export type EvidenceNeedsReviewReason =
   | 'not_found'
   | 'ambiguous'
+  | 'missing_claim'
   | 'missing_source'
   | 'empty_quote'
   | 'missing_source_file'
@@ -254,6 +255,18 @@ export async function validateResumeAndWriteEvidence(
         ...(issue !== undefined ? { issue } : {}),
       }
       claimsOut.push(resolvedClaim)
+    }
+
+    // A valid file hash says nothing about bullets omitted from the request.
+    const covered = new Set(claimsOut.map((claim) => claim.pointer))
+    for (const bullet of visibleBullets) {
+      if (covered.has(bullet.pointer)) continue
+      needsReview.push({
+        text: bullet.text,
+        reason: 'missing_claim',
+        candidates: [bullet.pointer],
+        detail: '此要点缺少唯一对应的陈述，请补充原句与经历摘录。',
+      })
     }
 
     const evidence: EvidenceFile = stripUndefinedDeep({

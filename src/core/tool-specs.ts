@@ -196,7 +196,7 @@ export const CORE_TOOL_SPECS: readonly CoreToolSpec[] = [
   {
     name: 'career_validate_resume',
     description:
-      '校验 v1.0 简历 YAML，按原始字节计算 resume_sha256 并用共享原始索引定位 JSON Pointer，核对经历源文件非空摘录后原子写入同名 .evidence.json。返回纯净 JSON 对象（不含显式 undefined 字段）。',
+      '校验 v1.0 简历 YAML，按原始字节计算 resume_sha256 并用共享原始索引定位 JSON Pointer，核对经历源文件非空摘录后原子写入同名 .evidence.json。未覆盖的可见简介与经历要点列入 evidence.needs_review。verified 只表示原句与来源摘录匹配，陈述含义仍需审核。',
     inputSchema: {
       type: 'object',
       properties: {
