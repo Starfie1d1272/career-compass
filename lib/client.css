@@ -294,6 +294,10 @@
 .dsh-career-bullet {
   transition: background-color 120ms ease, outline-color 120ms ease;
 }
+.dsh-career-bullet.is-interactive {
+  position: relative;
+}
+.dsh-career-bullet.is-interactive:focus-within,
 .dsh-career-bullet.is-interactive:hover {
   background-color: rgba(15, 23, 42, 0.04);
 }
@@ -324,22 +328,36 @@
 .dsh-career-ev-dot.is-review {
   background: rgba(217, 119, 6, 0.85);
 }
-.dsh-career-feedback {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
-  margin: 8px 0;
-}
-.dsh-career-feedback textarea {
-  box-sizing: border-box;
-  width: 100%;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 1px solid rgba(128, 128, 128, 0.5);
+.dsh-career-row-action {
+  position: absolute;
+  top: 0;
+  width: 36px;
+  padding: 0;
+  border: 0;
   border-radius: 4px;
-  padding: 6px;
-  resize: vertical;
+  font: 12px/20px system-ui, sans-serif;
+  color: #1e40af;
+  background: #eff6ff;
+  cursor: pointer;
+  user-select: none;
+}
+.dsh-career-row-action.is-copy {
+  right: 100%;
+}
+.dsh-career-row-action.is-source {
+  left: 100%;
+}
+@media (hover: hover) {
+  .dsh-career-bullet:not(:hover):not(:focus-within) .dsh-career-row-action {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.dsh-career-row-action:hover,
+.dsh-career-row-action:focus-visible {
+  color: white;
+  background: #1d4ed8;
+  z-index: 1;
 }
 .dsh-career-evidence-drawer {
   max-height: 42%;

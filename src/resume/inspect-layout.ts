@@ -254,16 +254,10 @@ function buildRecommendation(
     return `当前分为 ${pageCount} 页，建议精简次要内容后重测，直到默认档刚好 1 页${orphanHint}`
   }
   const pct = Math.round(fillRatio * 100)
-  if (fillRatio < 0.8) {
-    return `单页占满 ${pct}%（偏空），建议补强旗舰项目的动作与可验证细节至 85–95%${orphanHint}`
-  }
   if (orphanCount > 0) {
     return `单页占满 ${pct}%，有 ${orphanCount} 条孤行 bullet，建议微调措辞收齐末行后再交付`
   }
-  if (fillRatio >= 0.85) {
-    return `单页占满 ${pct}%，0 孤行，可直接交付`
-  }
-  return `单页占满 ${pct}%，0 孤行，可直接交付（也可适度补充旗舰项目细节至 85–95%）`
+  return `单页占满 ${pct}%，无溢出和孤行，排版可交付`
 }
 
 export async function inspectResumeLayout(

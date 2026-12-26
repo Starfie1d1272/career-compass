@@ -109,60 +109,6 @@ function downloadHtmlFile(html: string, filename: string): void {
   URL.revokeObjectURL(url)
 }
 
-function BulletFeedback({ adapter, path, text, pointer }: {
-  adapter: CareerUiAdapter
-  path: string
-  text: string
-  pointer: string
-}) {
-  const [note, setNote] = useState('')
-  const [pending, setPending] = useState(false)
-  const [message, setMessage] = useState('')
-  const [manualPrompt, setManualPrompt] = useState('')
-
-  const submit = async () => {
-    const prompt = [
-      '请用 career Skill 处理这条简历反馈。先核对当前原句，若已变更请重新定位。',
-      JSON.stringify({ path, pointer, text }),
-      '仅按反馈修改。事实纠正同步经历源并检查相关草稿，岗位取舍仅改目标稿。保留投递快照，重新校验证据和排版。',
-      '我的反馈：' + note.trim(),
-    ].join('\n')
-    setPending(true)
-    setManualPrompt('')
-    try {
-      const result = await adapter.triggerAgent({ kind: 'revise_bullet', prompt })
-      setMessage(result.message)
-      if (!result.ok || result.mode === 'copied') setManualPrompt(prompt)
-    } catch {
-      setMessage('发送失败，可复制下面的指令。')
-      setManualPrompt(prompt)
-    } finally {
-      setPending(false)
-    }
-  }
-
-  return (
-    <div className="dsh-career-feedback">
-      <textarea
-        aria-label="本条修改意见"
-        placeholder="指出事实偏差，或说明这条为什么不适合当前岗位"
-        value={note}
-        disabled={pending}
-        onChange={(event) => {
-          setNote(event.target.value)
-          setMessage('')
-          setManualPrompt('')
-        }}
-      />
-      <button type="button" className="dsh-career-btn" disabled={pending || !note.trim()} onClick={submit}>
-        {adapter.mode === 'web' ? '复制修改指令' : '发给当前对话'}
-      </button>
-      {message && <div role="status">{message}</div>}
-      {manualPrompt && <textarea aria-label="修改指令" readOnly value={manualPrompt} />}
-    </div>
-  )
-}
-
 export function ResumePreviewView({
   resumeRelPath,
   rawBytes,
@@ -175,6 +121,8 @@ export function ResumePreviewView({
   const [evidenceRaw, setEvidenceRaw] = useState<string | null>(null)
   const [expCache, setExpCache] = useState<Record<string, string | null>>({})
   const [activePointer, setActivePointer] = useState<string | null>(null)
+  const [copyNotice, setCopyNotice] = useState('')
+  const [manualReference, setManualReference] = useState('')
   const [printNotice, setPrintNotice] = useState<string | null>(null)
   const [layoutPreset, setLayoutPreset] = useState<LayoutPresetId>('balanced')
   const [paginationMetrics, setPaginationMetrics] = useState<PaginationMetrics | null>(null)
@@ -235,7 +183,35 @@ export function ResumePreviewView({
 
   useEffect(() => {
     setActivePointer(null)
+    setCopyNotice('')
+    setManualReference('')
   }, [resumeRelPath, rawYaml])
+
+  useEffect(() => {
+    if (!copyNotice) return
+    const timer = setTimeout(() => setCopyNotice(''), 3000)
+    return () => clearTimeout(timer)
+  }, [copyNotice])
+
+  const copyReference = async (pointer: string) => {
+    const bullet = bullets.find((item) => item.pointer === pointer)
+    if (!bullet) return
+    const reference = [
+      isArchived ? 'Career Compass 已投递快照（只读）' : 'Career Compass 简历引用',
+      resumeRelPath,
+      [bullet.itemName, pointer].filter(Boolean).join(' · '),
+      `「${bullet.text}」`,
+      '请结合对应经历回答我的问题，未要求修改时只讨论。',
+    ].join('\n')
+    setManualReference('')
+    setCopyNotice('')
+    try {
+      await navigator.clipboard.writeText(reference)
+      setCopyNotice('已复制引用，粘贴回 AI 对话即可')
+    } catch {
+      setManualReference(reference)
+    }
+  }
 
   const model = useMemo(() => {
     if (!parsed || !parsed.ok) return null
@@ -405,6 +381,9 @@ export function ResumePreviewView({
               摘录匹配 {linkedCount}/{bullets.length}
             </span>
           )}
+          <span className="dsh-career-meta" role="status">
+            {copyNotice || '悬停要点可复制引用，点击正文看出处'}
+          </span>
           {evidenceState.status === 'stale' && (
             <span className="dsh-career-reminder" data-testid="evidence-stale-banner">
               证据摘要已过期，已隐藏旧映射
@@ -438,6 +417,14 @@ export function ResumePreviewView({
         </div>
       </div>
 
+      {manualReference && (
+        <div className="dsh-career-notice">
+          剪贴板不可用，请手动复制下方引用，粘贴回 AI 对话。
+          <button type="button" className="dsh-career-link" onClick={() => setManualReference('')}>关闭</button>
+          <textarea aria-label="简历引用" readOnly rows={4} style={{ width: '100%' }}
+            value={manualReference} onFocus={(event) => event.target.select()} />
+        </div>
+      )}
       {printNotice && <div className="dsh-career-notice">{printNotice}</div>}
 
       {activePointer && activeText && (
@@ -455,15 +442,6 @@ export function ResumePreviewView({
             </button>
           </div>
           <strong>{activeText}</strong>
-          {!isArchived && (
-            <BulletFeedback
-              key={activePointer}
-              adapter={adapter}
-              path={resumeRelPath}
-              pointer={activePointer}
-              text={activeText}
-            />
-          )}
           {selectedClaim ? (
             <div>
               {(selectedClaim.sources ?? []).map((src, i) => (
@@ -502,6 +480,7 @@ export function ResumePreviewView({
           pointerStatus={pointerStatus}
           activePointer={activePointer}
           onSelectPointer={setActivePointer}
+          onCopyReference={copyReference}
           onMetricsChange={setPaginationMetrics}
         />
       </div>

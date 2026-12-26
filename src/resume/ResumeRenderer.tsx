@@ -26,6 +26,7 @@ export interface ResumeRendererProps {
   readonly activePointer?: string | null
   /** Fired when user clicks a bullet carrying a source pointer. */
   readonly onSelectPointer?: (pointer: string, text: string) => void
+  readonly onCopyReference?: (pointer: string) => void
   /** When true, hides all interactive evidence styling for clean PDF printing. */
   readonly printMode?: boolean
   /** Fired after measuring real A4 page packing. */
@@ -39,6 +40,7 @@ function renderBulletRow(
     pointerStatus?: ReadonlyMap<string, EvidenceStatus>
     activePointer?: string | null
     onSelectPointer?: (pointer: string, text: string) => void
+    onCopyReference?: (pointer: string) => void
     printMode?: boolean
     bulletMarginBottom?: number
   },
@@ -79,6 +81,7 @@ function renderBulletRow(
       onClick={
         interactive
           ? (e) => {
+              if (e.currentTarget.ownerDocument.getSelection()?.isCollapsed === false) return
               e.stopPropagation()
               opts.onSelectPointer?.(bullet.pointer, bullet.text)
             }
@@ -87,6 +90,36 @@ function renderBulletRow(
     >
       <span style={{ color: template.colors.meta, flexShrink: 0 }}>{template.bullet.marker}</span>
       <span style={{ flex: 1, minWidth: 0 }} className="md-inline" {...inlineMdProps(bullet.text)} />
+      {interactive && (
+        <>
+          {opts.onCopyReference && (
+            <button
+              type="button"
+              className="dsh-career-row-action is-copy"
+              title="复制引用，粘贴回 AI 对话"
+              aria-label={`复制引用：${bullet.text}`}
+              onClick={(event) => {
+                event.stopPropagation()
+                opts.onCopyReference?.(bullet.pointer)
+              }}
+            >
+              引用
+            </button>
+          )}
+          <button
+            type="button"
+            className="dsh-career-row-action is-source"
+            title={status === 'needs_review' ? '待核对来源' : '查看出处'}
+            aria-label={`查看出处：${bullet.text}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              opts.onSelectPointer?.(bullet.pointer, bullet.text)
+            }}
+          >
+            出处
+          </button>
+        </>
+      )}
       {!opts.printMode && status === 'verified' && (
         <span
           className="dsh-career-ev-dot is-verified"
@@ -453,6 +486,7 @@ export function ResumeRenderer({
   pointerStatus,
   activePointer,
   onSelectPointer,
+  onCopyReference,
   printMode = false,
   onMetricsChange,
 }: ResumeRendererProps): ReactNode {
@@ -462,6 +496,7 @@ export function ResumeRenderer({
     pointerStatus,
     activePointer,
     onSelectPointer,
+    onCopyReference,
     printMode,
     bulletMarginBottom: tokens.bulletMarginBottom,
   }
