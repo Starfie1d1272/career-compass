@@ -328,56 +328,81 @@
 .dsh-career-ev-dot.is-review {
   background: rgba(217, 119, 6, 0.85);
 }
-.dsh-career-bullet-action {
+.dsh-career-canvas {
+  container-type: inline-size;
+}
+.dsh-career-canvas .cc-paginated-stack {
+  --tool-space: 170px;
+  padding-right: clamp(0px, 794px + 2 * var(--tool-space) - 100%, var(--tool-space));
+}
+.dsh-career-bullet-tools {
   position: absolute;
   top: 50%;
+  left: calc(100% + 12px);
   transform: translateY(-50%);
-  display: grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid #cbd5e1;
-  border-radius: 7px;
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  padding: 4px;
   background: #fff;
-  color: #475569;
-  box-shadow: 0 1px 3px rgb(15 23 42 / 12%);
-  cursor: pointer;
+  border: 1px solid #d5dce6;
+  border-radius: 10px;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 10%), 0 1px 2px rgb(15 23 42 / 6%);
+  cursor: default;
   user-select: none;
+  opacity: 0;
+  pointer-events: none;
 }
-.dsh-career-bullet-action.is-copy {
-  right: calc(100% + 6px);
-}
-.dsh-career-bullet-action.is-source {
-  left: calc(100% + 6px);
-}
-.dsh-career-bullet-action::before {
+.dsh-career-bullet-tools::before {
   content: "";
   position: absolute;
-  inset: 0 -7px;
+  inset: 0 100% 0 -14px;
 }
-@media (hover: hover) {
-  .dsh-career-bullet:not(:hover):not(:focus-within) .dsh-career-bullet-action {
-    opacity: 0;
-    pointer-events: none;
-  }
+.dsh-career-bullet:hover > .dsh-career-bullet-tools,
+.dsh-career-bullet-tools:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 2;
 }
-@media (hover: none) {
-  .dsh-career-bullet-action {
-    max-height: 100%;
-  }
+.dsh-career-bullet-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 6px;
+  font: 500 12px/16px system-ui, sans-serif;
+  background: transparent;
+  color: #334155;
+  cursor: pointer;
+}
+.dsh-career-bullet-action.is-copy {
+  color: #1d4ed8;
+  background: #eff6ff;
 }
 .dsh-career-bullet-action:hover,
 .dsh-career-bullet-action:focus-visible {
-  border-color: #93b4f9;
-  color: #1d4ed8;
-  background: #eff6ff;
-  z-index: 1;
+  background: #dbeafe;
+  color: #1e40af;
 }
 .dsh-career-bullet-action:active {
-  background: #dbeafe;
-  box-shadow: inset 0 1px 2px rgb(15 23 42 / 12%);
+  background: #bfdbfe;
+}
+@container (max-width: 970px) {
+  .dsh-career-canvas .cc-paginated-stack {
+    --tool-space: 78px;
+  }
+  .dsh-career-bullet-tools {
+    flex-direction: column;
+  }
+}
+@media (hover: none) {
+  .dsh-career-bullet.is-active > .dsh-career-bullet-tools {
+    opacity: 1;
+    pointer-events: auto;
+    z-index: 2;
+  }
 }
 .dsh-career-evidence-drawer {
   max-height: 42%;

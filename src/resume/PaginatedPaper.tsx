@@ -224,7 +224,7 @@ export function PaginatedPaper({
             style={{
               ...baseSheetStyle,
               height: page.heightPx,
-              overflow: 'hidden',
+              overflow: printMode ? 'hidden' : 'visible',
             }}
           >
             <div className="page-content">
