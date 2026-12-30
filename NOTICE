@@ -9,3 +9,8 @@ THIRD-PARTY NOTICES
 2. Domain Skill Reference Inspiration (`skills/career/*`)
    Written independently for DSH Career v1 based on the `CAREER-001` contract.
    Domain workflow concepts informed by `get-job.skill`, `xiaozhao-skill`, and `CareerSail`.
+
+3. Compass CJK Print font (`src/resume/print-cjk-font.generated.ts`)
+   A renamed subset of Noto Sans SC, copyright © 2014–2021 Adobe, licensed under SIL OFL 1.1.
+   Character coverage is derived in part from Unicode 17.0.0 Equivalent_Unified_Ideograph data.
+   See `src/resume/LICENSE.print-cjk-font` and `src/resume/LICENSE.unicode-data`.

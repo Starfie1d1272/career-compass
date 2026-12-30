@@ -67,7 +67,7 @@ function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
-function triggerIsolatedPrint(html: string): boolean {
+async function triggerIsolatedPrint(html: string): Promise<boolean> {
   if (typeof document === 'undefined') return false
   try {
     const iframe = document.createElement('iframe')
@@ -87,6 +87,9 @@ function triggerIsolatedPrint(html: string): boolean {
     win.document.open()
     win.document.write(html)
     win.document.close()
+    // Resolve styles before waiting for the embedded print font to load.
+    win.document.body.getBoundingClientRect()
+    await win.document.fonts?.ready
     win.focus()
     win.print()
     setTimeout(() => iframe.remove(), 1500)
@@ -341,9 +344,9 @@ export function ResumePreviewView({
   const linkedCount = bullets.filter((bullet) => pointerStatus.get(bullet.pointer) === 'verified').length
   const driftMessage = activePointer ? driftedPointers.get(activePointer) : undefined
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     const html = buildStandalonePrintHtml(model, layoutOptions)
-    const ok = triggerIsolatedPrint(html)
+    const ok = await triggerIsolatedPrint(html)
     setPrintNotice(ok ? '已调起隔离打印视图（不含宿主界面与证据标记）。' : '无法调起打印，请使用“导出 HTML”。')
   }
 

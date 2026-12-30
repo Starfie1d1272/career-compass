@@ -59,6 +59,8 @@
     "examples/**",
     "docs/DEVELOPMENT.md",
     "src/resume/LICENSE.career-bank",
+    "src/resume/LICENSE.print-cjk-font",
+    "src/resume/LICENSE.unicode-data",
     "README.md",
     "LICENSE",
     "NOTICE"
