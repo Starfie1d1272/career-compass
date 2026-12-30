@@ -56,3 +56,28 @@ Build outputs in `lib/`:
 - `lib/client.css` — Shared stylesheet
 - `lib/cli.js` — CLI executable (`career-compass mcp` / `career-compass ui`)
 - `lib/web-app.js` — Self-contained local browser workbench bundle
+
+## Offline CJK print font
+
+Chromium's PDF writer may map a shared glyph back to a radical instead of the
+Chinese character supplied in the résumé. Some PDF extractors ignore the
+separate `ActualText` override. The shared print HTML embeds a small WOFF2
+subset with distinct glyph IDs for radical aliases. Its CSS ranges leave
+unaffected characters, including Latin, on the original font stack. This is
+used by both **Save PDF** and **Export HTML**, including offline.
+
+To regenerate the checked-in subset, fetch the
+[Noto Sans SC variable TTF](https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf)
+and the Unicode 17.0.0
+[`EquivalentUnifiedIdeograph.txt`](https://www.unicode.org/Public/17.0.0/ucd/EquivalentUnifiedIdeograph.txt), then run:
+
+```bash
+uv run --no-project --with fonttools==4.69.1 --with brotli==1.2.1 python \
+  scripts/generate-print-cjk-font.py NotoSansSC-VF.ttf EquivalentUnifiedIdeograph.txt
+```
+
+When updating the subset, print a Chinese fixture with ordinary characters
+(`南京大学 行星科学 长门角`) and intentional radicals (`⾏ ⻓⻔⻆`), using regular
+and bold weights. Verify the PDF with both `pdftotext` and pypdf, which exercise
+different handling of `ActualText`; inspect the rendered page and clickable
+links too. Build and export need no font tools, font installation, or network.

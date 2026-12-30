@@ -105,4 +105,28 @@ sections:
     expect(tokens.font.body).toBe(10.5)
     expect(tokens.lineHeight).toBeCloseTo(1.58, 2)
   })
+
+  it('embeds the offline print font for visible Han text without changing literal radicals', () => {
+    const parsed = parseResumeYaml(`
+schema:
+  version: "1.0"
+document:
+  language: en
+basics:
+  name: Test candidate
+  summary:
+    - API demo — 行 and ⾏, 长门角 and ⻓⻔⻆.
+sections: []
+`)
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues))
+    const model = compileResumeDocument(parsed.document)
+    const html = buildStandalonePrintHtml(model)
+    expect(html).toContain('src: url(data:font/woff2;base64,d09GMg')
+    expect(html).toContain("font-family: 'Compass CJK Print', 'Inter'")
+    expect(html).toContain('API demo — 行 and ⾏, 长门角 and ⻓⻔⻆.')
+    expect(buildStandalonePrintHtml({
+      ...model,
+      header: { ...model.header, summaryItems: [] },
+    })).not.toContain('@font-face')
+  })
 })

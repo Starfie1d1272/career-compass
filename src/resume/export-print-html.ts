@@ -7,6 +7,11 @@ import type { RenderModel } from './models.ts'
 import { formatDate, formatDateRange } from './format-date.ts'
 import { escapeHtml, renderInlineMd } from './inline-md.ts'
 import { DEFAULT_LAYOUT_OPTIONS, resolveLayoutTokens, type LayoutOptions } from './layout.ts'
+import {
+  CJK_PRINT_FONT_FAMILY,
+  CJK_PRINT_FONT_UNICODE_RANGE,
+  CJK_PRINT_FONT_WOFF2_BASE64,
+} from './print-cjk-font.generated.ts'
 import { buildHeaderContactParts, isSafeImageSrc } from './resume-parts.ts'
 import { getResumeTemplate } from './templates.ts'
 
@@ -139,12 +144,38 @@ export function buildStandalonePrintHtml(
     })
   }
 
+  const body = `<main class="paper">
+    <header class="paginate-block">
+      <div class="identity">
+        ${photoHtml}
+        <div>
+          <h1>${escapeHtml(model.header.name)}</h1>
+          ${model.header.headline ? `<div class="headline">${escapeHtml(model.header.headline)}</div>` : ''}
+        </div>
+      </div>
+      ${contactsHtml ? `<div class="contacts">${contactsHtml}</div>` : ''}
+    </header>
+    ${summaryHtml}
+    ${blocksHtml.join('\n    ')}
+  </main>`
+
+  // Keep the current system font for everything except ideographs and radicals
+  // that can share a glyph (and thus the wrong ToUnicode mapping) in Chrome PDFs.
+  const hasCjk = /\p{Script=Han}/u.test(body)
+  const fontFamily = hasCjk ? `'${CJK_PRINT_FONT_FAMILY}', ${model.fontFamily}` : model.fontFamily
+
   return `<!doctype html>
 <html lang="${escapeHtml(model.lang)}">
 <head>
   <meta charset="utf-8" />
   <title>${title}</title>
   <style>
+    ${hasCjk ? `@font-face {
+      font-family: '${CJK_PRINT_FONT_FAMILY}';
+      font-weight: 400 750;
+      src: url(data:font/woff2;base64,${CJK_PRINT_FONT_WOFF2_BASE64}) format('woff2');
+      unicode-range: ${CJK_PRINT_FONT_UNICODE_RANGE};
+    }` : ''}
     @page { size: A4 portrait; margin: ${pageMarginMm}mm; }
     * { box-sizing: border-box; }
     html, body {
@@ -152,7 +183,7 @@ export function buildStandalonePrintHtml(
       padding: 0;
       background: #ffffff;
       color: ${template.colors.body};
-      font-family: ${model.fontFamily};
+      font-family: ${fontFamily};
       font-size: ${tokens.font.body}px;
       line-height: ${tokens.lineHeight};
       -webkit-print-color-adjust: exact;
@@ -236,20 +267,7 @@ export function buildStandalonePrintHtml(
   </style>
 </head>
 <body>
-  <main class="paper">
-    <header class="paginate-block">
-      <div class="identity">
-        ${photoHtml}
-        <div>
-          <h1>${escapeHtml(model.header.name)}</h1>
-          ${model.header.headline ? `<div class="headline">${escapeHtml(model.header.headline)}</div>` : ''}
-        </div>
-      </div>
-      ${contactsHtml ? `<div class="contacts">${contactsHtml}</div>` : ''}
-    </header>
-    ${summaryHtml}
-    ${blocksHtml.join('\n    ')}
-  </main>
+  ${body}
 </body>
 </html>`
 }
