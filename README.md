@@ -4,28 +4,28 @@
 [![Release](https://img.shields.io/github/v/release/Starfie1d1272/career-compass)](https://github.com/Starfie1d1272/career-compass/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-一个把「真实经历整理、校招岗位跟踪、证据可溯源简历预览与纯净 A4 PDF 打印、一次投递归档」装进本地工作区的开源工具——同时支持 **DSH Desktop 原生插件** 与 **任意 Agent（Skill + MCP + 本地浏览器工作台）**。
+Career Compass 是一个开源的 AI 职业探索与求职协作助手。用你熟悉的 Agent 梳理经历、对照真实岗位、定制简历和准备面试，把值得留存的资料和判断放回同一个本地工作区。换一次对话或换一个 Agent，也能接着做。
 
----
+## 怎么用它求职
+
+1. **认识自己，也认识岗位。** 从一段经历或一份职位描述（JD）开始。和 Agent 对照几份真实岗位的日常任务、门槛和地点等约束，把你的判断记下来，区分已确认、待验证和已推翻的偏好。
+2. **为目标岗位写简历。** 挑最能说明你适合这个岗位的经历，写清你实际负责了什么、做过哪些决定、带来了什么结果。在预览里点简历原句查出处，或复制引用回原来的 AI 对话，讨论这一句是否准确、面试官会追问什么。
+3. **投完再归档，按当时的材料复盘。** 你亲自提交，再标记已投，保留当时可用的 JD 和简历快照。面试准备优先用实际投出的那版，跟进结果和面试反馈可以接着记。
+
+不必按顺序走。手里已经有 JD，就从它开始；想改一句简历，也可以直接从那一句回到对话。
 
 ## 效果预览
 
 | 简历预览 · 点击要点查出处 | 岗位看板 · 状态与跟进 |
 | :---: | :---: |
 | ![简历预览点击要点查看 experiences 原文摘录](./docs/screenshots/resume-evidence.png) | ![岗位看板与详情抽屉](./docs/screenshots/jobs-board.png) |
-| *点击任意简历要点，直接展示对应经历标题与原文摘录。* | *按截止日与跟进日排序，详情抽屉展示结论、摘要与历史申请。* |
+| *点击已关联出处的要点，查看对应经历与原文摘录。* | *按截止日与跟进日排序，详情抽屉展示结论、摘要与历史申请。* |
 
----
-
-### 审核简历要点
-
-预览显示可见简介和经历要点的摘录匹配数量。点击原句可查看出处，检查本人贡献、决策过程和数字口径。校验工具会把缺少唯一陈述映射的要点列入 `evidence.needs_review`（`missing_claim`）。重新校验时传入整份草稿的陈述。
-
-在网页版或 DSH 中，悬停简历要点或按 Tab 键聚焦操作。点浮动工具栏的「复制引用」，复制简历路径、位置和原句，粘贴回自己的 AI 对话再提问。点正文或「查看出处」查看摘录。引用不会发送消息或修改文件，已投递快照也可引用讨论。
+预览支持导出 A4 PDF，并区分已匹配出处和待核对的简历要点。程序检查原句能否定位、摘录是否确实出现在经历文件里；摘录够不够支撑这句话、写法能不能突出你的贡献，由你和 Agent 判断。悬停要点或用 Tab 聚焦后点「复制引用」，会复制简历路径、位置和原句，不会发送消息或修改文件。
 
 ## 两种使用方式
 
-### 方式一：DSH Desktop 原生插件（界面一键安装，双面板直连对话）
+### 方式一：DSH Desktop 原生插件
 
 1. 在 DSH Desktop 中打开 **插件 → + 添加插件**。
 2. 直接粘贴仓库地址：
@@ -43,19 +43,17 @@
 > - 直接打开任意 `.resume.yml` 或归档 `applications/<id>/resume.yml` 进入 **简历预览**；
 > - 点击「关注 / 标记已投 / 改阶段」直接写入本地文件，无需消耗模型回合；点击「定制简历 / 模拟面试」直接发送到当前对话。
 
-### 方式二：通用 Agent（Antigravity / Codex / Qoder / Claude Code / Cursor）
+### 方式二：通用 Agent（如 Codex / Claude Code / Cursor / Antigravity / Qoder）
 
-#### 推荐：零配置，一句话交给你的 Agent
-
-直接把下面这段话发给当前 Agent，它会自动完成 Skill 安装、工作区初始化并拉起本地浏览器工作台（无需手改 JSON、无需配置 MCP）：
+直接把下面这段话发给支持 Skill 和本地命令的 Agent。可以先用 CLI 和浏览器工作台，不必配置 MCP：
 
 > **“帮我安装 https://github.com/Starfie1d1272/career-compass（用 `npx skills add Starfie1d1272/career-compass` 加载 `career` skill），在当前目录用 `npx -y github:Starfie1d1272/career-compass ui --port 4317` 拉起浏览器工作台并把地址发给我，然后陪我梳理第一段经历。”**
 
 <details>
-<summary>进阶 / 手动一行命令（可选配置原生 MCP）</summary>
+<summary>手动安装与可选 MCP 配置</summary>
 
 ```bash
-# 1. 一键安装 Skill（支持 70+ Agent：Antigravity / Codex / Qoder / Claude Code / Cursor 等）
+# 1. 安装 career Skill
 npx skills add Starfie1d1272/career-compass
 
 # 2. （可选）全局安装 CLI 后配置原生 MCP；不配也可直接用 npx -y github:Starfie1d1272/career-compass exec 兜底
@@ -71,7 +69,7 @@ npx -y github:Starfie1d1272/career-compass ui --workspace "$(pwd)" --port 4317
 
 </details>
 
-工作台与 Agent 共享同一份本地 `career/` 目录（SSE 实时同步）；需要 Agent 执笔或检索的按钮会一键复制带稳定岗位 ID 的指令，直接粘贴回当前对话即可。
+工作台与 Agent 共享同一份本地 `career/` 目录。CLI 可以直接调用核心工具；浏览器工作台方便查看岗位和简历。需要 Agent 定制或检索时，从浏览器工作台复制对应指令，粘贴回原来的对话即可。
 
 ---
 
@@ -87,7 +85,7 @@ npx -y github:Starfie1d1272/career-compass ui --workspace "$(pwd)" --port 4317
 
 ## 数据存储与卸载
 
-- 所有数据均以纯文本保存在你当前工作区的 `career/` 目录中（Markdown、UTF-8 CSV、YAML、JSON 及可选归档 PDF），不上传任何第三方服务器。
+- 工作资料保存在你选定工作区的 `career/` 目录中。记录是可直接阅读和迁移的 Markdown、UTF-8 CSV、YAML、JSON，另可保存归档 PDF。Career Compass 本身不把资料上传到服务器；你选用的 Agent 可能按其服务和设置将读取的上下文发给模型。
 - 卸载方式：
   - DSH Desktop：`dsh plugin --profile <your-profile> remove career-compass`
   - 通用套件：移除 MCP 配置与 `skills/career/` 目录即可。
@@ -97,5 +95,5 @@ npx -y github:Starfie1d1272/career-compass ui --workspace "$(pwd)" --port 4317
 
 ## 文档与许可
 
-- 架构说明、工具契约、构建与测试见 [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md)。
+- [设计与实现](./docs/DEVELOPMENT.md)：工作区如何积累资料、Agent 和工具如何分工，以及 CLI、工具契约和构建方式。
 - 本项目遵循 [MIT License](./LICENSE)。简历 Schema、模板与渲染核心适配自 `career-bank`（MIT License），详见 [NOTICE](./NOTICE) 与 [src/resume/LICENSE.career-bank](./src/resume/LICENSE.career-bank)。
