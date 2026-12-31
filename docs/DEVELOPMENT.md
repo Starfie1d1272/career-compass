@@ -1,6 +1,31 @@
 # Development & Architecture
 
-This document holds the repository structure, tool contract reference, build/test commands, and internal verification notes for `career-compass`.
+## 产品设计
+
+### 把判断留在工作区
+
+职业方向在具体选择中逐渐形成。用户可以带着一段经历或一份 JD 进来，让 Agent 比较真实岗位的日常任务、门槛和校招规则，再用反馈缩小下一轮范围。暂时查不到的条件留作待核实。Agent 推荐过一家公司，不代表用户偏好这家公司；结论的来源和状态要随记录留下。
+
+| 工作区资料 | 留下什么 |
+| --- | --- |
+| `career/profile.yml`、`career/experiences/` | 背景与约束，以及能追溯来源的经历、本人责任和成果 |
+| `career/preferences.md` | 已确认、待验证和已推翻的偏好；详细对话或勘误有助于理解它们为什么变化 |
+| `career/jobs/jobs.csv`、`career/jobs/dossiers/` | 岗位状态、真实 JD、规则来源，以及用户和 Agent 做过的比较 |
+| `career/resumes/`、`career/applications/` | 岗位定制稿及证据文件；投递后另存材料快照并追加反馈 |
+
+这些文件是对话之外可审核、可迁移的资料。换 Agent 时，先从工作区读到已确认的事实、尚待验证的偏好和之前的取舍，不必重讲一遍。每条记录都应让用户有机会回看和纠正，不必逐条弹窗批准。
+
+### 审核具体到一句话
+
+一处出处匹配成功，说明程序找到了简历原句及经历摘录，不代表摘录足以支撑措辞或推断。比如，产品后来有了某个功能，不等于用户当初出于那个原因发起项目；由同伴或 AI 实现某段代码，也不意味着用户只是参与者。岗位定制需要把实际主导的决策、责任和结果写出来，并用面试官视角看这句话能引出什么有价值的追问。
+
+预览负责定位原句和展示出处；讨论留在用户原来的 AI 对话里，复制一条引用就能接着聊。澄清事实、归属或动机时，按用户的纠正更新源经历及受影响的草稿；只调整某个岗位的叙述时，只改这份稿。修改稿件后重新生成证据，已投递快照不随之改动。
+
+### 让 Agent 和工具各做自己的事
+
+- **Agent** 用 `career` Skill 和现有资料协助检索、比较、写作和演练。用户在原来的对话中反馈、取舍和决定下一步，最终投递由本人完成。
+- **仓库** 负责确定性的文件操作、来源定位、状态更新、渲染和归档。给 Agent 用原生 CLI，也提供 MCP 与 DSH Host 工具入口；给人用浏览器工作台或 DSH 界面，共用同一套业务逻辑。
+- **归档** 独立于外部投递。用户标记已投后，保存当时可用的 JD、简历及匹配的证据。有实际投递材料就注明；只有当时的工作区草稿或没有简历，也如实区分。面试准备优先用实际投递材料，后续反馈可以追加到此次记录。
 
 ## Architecture: Shared Core + Dual Thin Shells
 
@@ -13,8 +38,8 @@ career-compass/
 │   ├── dsh/                 # Shell A: DSH Desktop native plugin (host + client + real host type contracts)
 │   ├── mcp/                 # Shell B: Zero-dependency stdio JSON-RPC 2.0 MCP server
 │   ├── web/                 # Shell B: Zero-Express Node HTTP + SSE local browser workbench
-│   └── cli/                 # CLI entry (`career-compass mcp` / `career-compass ui`)
-├── skills/career/           # Standard Agent Skill (`SKILL.md` + 4 on-demand references)
+│   └── cli/                 # Native CLI (exec, inspect-layout, setup, mcp, ui)
+├── skills/career/           # Standard Agent Skill (`SKILL.md` + on-demand references)
 ├── examples/minimal-workspace/
 ├── scripts/build.mjs        # Builds lib/index.js, lib/client.js, lib/client.css, lib/cli.js, lib/web-app.js
 └── tests/                   # Vitest unit, integration, MCP, web server, and UI tests
@@ -22,7 +47,7 @@ career-compass/
 
 ## Canonical Tools (`CORE_TOOL_SPECS`)
 
-Both DSH Host (`src/dsh/host/tools.ts`) and stdio MCP (`src/mcp/server.ts`) register the exact same 4 tools:
+DSH Host (`src/dsh/host/tools.ts`), stdio MCP (`src/mcp/server.ts`), and native CLI (`career-compass exec`) use the same four tool specs:
 
 | Name | Purpose |
 | --- | --- |
@@ -31,6 +56,13 @@ Both DSH Host (`src/dsh/host/tools.ts`) and stdio MCP (`src/mcp/server.ts`) regi
 | `career_validate_resume` | Validate v1.0 YAML, hash raw bytes, verify non-empty source quotes in `career/experiences/<id>.md`, write sibling `.evidence.json` (pure JSON, zero explicit `undefined` keys) |
 | `career_record_application` | First archival, same-application PDF/feedback supplement, or explicit `reapply=true` (idempotent when `application_id` is supplied) |
 
+Example: update the next action on the synthetic example job without configuring MCP. This writes to the workspace, so run it from a copy of [the example workspace](../examples/minimal-workspace/):
+
+```bash
+career-compass exec career_update_status --workspace . \
+  --json '{"job_key":"demo-app-2027-002","next_action":"Review JD before drafting"}'
+```
+
 ## DSH Direct Commands (`/career`)
 
 | Command | Purpose |
@@ -38,7 +70,7 @@ Both DSH Host (`src/dsh/host/tools.ts`) and stdio MCP (`src/mcp/server.ts`) regi
 | `/career toggle-follow <job_key>` | Toggle follow without a model turn |
 | `/career mark-applied <job_key> [YYYY-MM-DD]` | Archive application without a model turn |
 | `/career update-status <job_key> <stage>` | Update stage directly |
-| `/career import-csv <path>` | Read-only idempotent import from Chinese campus-recruitment CSV (also merges sibling `批次.csv` rules) |
+| `/career import-csv <path>` | Idempotent import into the workspace from Chinese campus-recruitment CSV (also merges sibling `批次.csv` rules); leaves source files unchanged |
 
 ## Local Development
 
@@ -54,7 +86,7 @@ Build outputs in `lib/`:
 - `lib/index.js` — DSH Host plugin (Node ESM)
 - `lib/client.js` — DSH Client plugin (`window.__ModuleLoader__.load`)
 - `lib/client.css` — Shared stylesheet
-- `lib/cli.js` — CLI executable (`career-compass mcp` / `career-compass ui`)
+- `lib/cli.js` — CLI executable
 - `lib/web-app.js` — Self-contained local browser workbench bundle
 
 ## Offline CJK print font
