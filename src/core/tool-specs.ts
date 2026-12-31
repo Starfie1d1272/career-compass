@@ -83,7 +83,7 @@ function tool<T>(name: string, description: string, schema: Field,
 
 export const CORE_TOOL_SPECS: readonly CoreToolSpec[] = [
   tool('career_upsert_job', '保存岗位当前值和调查记录。JD 原文须明确标记 original。复查失败时保留已核实资料。', object({
-    ...status, company: text(), role: text(), batch: text(), location: text('地点原文'), cities: strings,
+    ...status, company: text(), role: text(), batch: text(), location: text('地点原文'), cities: strings, employment: scope.employment,
     excluded_cities: strings, department: text(), source_url: text(), external_job_id: text(),
     verified_at: text('最近成功核验日期'), channel: text(), channel_source: text(), referral_entry: text(),
     jd_text: text(), jd_kind: choice(['original', 'summary', 'unknown']), rules: text(),

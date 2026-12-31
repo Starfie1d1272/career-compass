@@ -5,7 +5,7 @@ import type { CareerUiAdapter } from './adapter.ts'
 import { decorateAndSortJobs, getLocalTodayIso } from './board-logic.ts'
 
 const labels: Record<string, string> = {
-  invalid_library: '知识库格式', invalid_archive: '归档格式', invalid_jobs: '岗位格式',
+  employment_conflict: '工作类型冲突', invalid_library: '知识库格式', invalid_archive: '归档格式', invalid_jobs: '岗位格式',
   missing_evidence: '缺少证据', metadata_drift: '档案差异', missing_jd: '缺少 JD', orphan_evidence: '孤立证据',
   orphan_dossier: '孤立档案', stage_drift: '进度不一致', missing_application: '缺少归档', unknown_job: '岗位未关联',
   missing_dossier: '缺少档案', source_changed: '原文已变', invalid_resume: '简历格式', missing_output: '待生成',
@@ -67,6 +67,7 @@ export function Today({ data, adapter, openJob, openApp, refresh }: {
           {data.constraints.map(rule => <small key={rule.id}>{rule.text}</small>)}
         </div>
         {data.unresolved.map(id => <p className="cc-warn" key={id}>范围冲突 · {id}</p>)}
+        {!!data.conditional?.length && <small>工作类型待核 · {data.conditional.length}</small>}
         <h3>待办 · {rows.length}</h3>
         {rows.map(({ job, badgeLabel }) => <button key={job.job_key} className="cc-line" onClick={() => openJob(job.job_key)}>
           <span><strong>{job.company}</strong> · {job.role}

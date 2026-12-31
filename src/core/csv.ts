@@ -19,6 +19,7 @@ export const JOBS_CSV_HEADERS = [
   'next_action',
   'cities',
   'excluded_cities',
+  'employment',
 ] as const
 
 export type JobsCsvHeader = (typeof JOBS_CSV_HEADERS)[number]
@@ -67,6 +68,7 @@ export function parseCsvRows(raw: string): string[][] {
     }
   }
 
+  if (inQuotes) throw new Error('CSV 引号未闭合')
   if (field.length > 0 || row.length > 0) {
     row.push(field)
     rows.push(row)
@@ -76,11 +78,14 @@ export function parseCsvRows(raw: string): string[][] {
 }
 
 export function parseCsvObjects(raw: string): Record<string, string>[] {
-  const rows = parseCsvRows(raw)
+  return csvObjects(parseCsvRows(raw))
+}
+
+export function csvObjects(rows: string[][]): Record<string, string>[] {
   if (rows.length === 0) return []
   const headers = rows[0].map((h) => h.trim())
   return rows.slice(1).map((cells) => {
-    const record: Record<string, string> = {}
+    const record: Record<string, string> = Object.create(null)
     headers.forEach((header, idx) => {
       if (header) {
         record[header] = cells[idx] ?? ''
@@ -101,7 +106,7 @@ export function serializeCsvObjects(
   headers: readonly string[],
   rows: readonly Record<string, string>[],
 ): string {
-  const lines = [headers.join(',')]
+  const lines = [headers.map(escapeCsvCell).join(',')]
   for (const row of rows) {
     lines.push(headers.map((h) => escapeCsvCell(row[h] ?? '')).join(','))
   }

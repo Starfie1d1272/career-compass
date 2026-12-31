@@ -8,7 +8,7 @@ import { normalizeWhitespace, sha256Hex, type EvidenceFile, type ResolvedEvidenc
 import { listEntries, readOptional, workspaceFile } from './io.ts'
 import { readJobs } from './job-store.ts'
 import type { JobRecord } from './job-types.ts'
-import { readLibrary, type Library, type Scope } from './knowledge.ts'
+import { readLibrary, resolveKnowledge, type Library, type Scope } from './knowledge.ts'
 import { materialPaths, parsePlan, planDigest, type MaterialPlan } from './materials.ts'
 import type { ApplicationSummaryItem } from './application-types.ts'
 
@@ -52,6 +52,11 @@ export interface Inventory extends Library {
   issues: WorkspaceIssue[]
 }
 
+export function resolveCurrent(data: Inventory, scope: Scope, day?: string) {
+  const unavailable = new Set(data.issues.filter(i => i.code === 'source_changed').map(i => i.detail))
+  return resolveKnowledge(data.records, scope, day, unavailable)
+}
+
 export async function inspectWorkspace(root: string, audit = false): Promise<Inventory> {
   const issues: WorkspaceIssue[] = []
   const report = (code: string, path: string, detail = '', severity: WorkspaceIssue['severity'] = 'error') =>
@@ -71,7 +76,6 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
   })
   const byJob = new Map(jobs.map(j => [j.job_key, j]))
   const descriptions: Record<string, JobDescription> = Object.create(null)
-  if (byJob.size !== jobs.length) report('duplicate_job', 'career/jobs/jobs.csv')
   const dossiers = await names('career/jobs/dossiers')
   for (const name of dossiers) {
     if (name.endsWith('.md') && !byJob.has(name.slice(0, -3))) report('orphan_dossier', `career/jobs/dossiers/${name}`)
@@ -253,5 +257,14 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
     if (!submitted && job.stage === 'applied') report('missing_application', 'career/jobs/jobs.csv', job.job_key)
   }
   materials.sort((a, b) => Number(!!a.application) - Number(!!b.application) || b.updatedAt - a.updatedAt || a.path.localeCompare(b.path))
+  for (const material of materials) {
+    if (!material.application && material.job) {
+      const employment = byJob.get(material.job)?.employment
+      if (employment && material.employment && material.employment !== employment) {
+        report('employment_conflict', material.source || material.path, material.job)
+      }
+      material.employment ??= employment
+    }
+  }
   return { ...library, jobs, descriptions, materials, applications, experiences, issues }
 }

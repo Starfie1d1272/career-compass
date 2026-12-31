@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
-import { locationOptions } from './dossier.ts'
-import { inspectWorkspace, type Inventory } from './workspace.ts'
+import { jobCities, normalizeCity } from './dossier.ts'
+import { inspectWorkspace, resolveCurrent, type Inventory } from './workspace.ts'
 import { readOptional, stripUndefinedDeep, workspaceFile } from './io.ts'
-import { resolveKnowledge, tasks, type Knowledge, type Scope, type Task } from './knowledge.ts'
+import { tasks, type Knowledge, type Scope, type Task } from './knowledge.ts'
 import { impacts } from './impact.ts'
 import type { Artifact } from './application-types.ts'
 import type { JobRecord } from './job-types.ts'
@@ -18,28 +18,37 @@ export interface ContextRequest {
 
 function cityMatch(job: JobRecord, rule: Knowledge | undefined) {
   if (!rule?.cities) return true
-  const parsed = locationOptions(job.location)
-  const allowed = job.cities ?? parsed.cities
-  const excluded = new Set([...(job.excluded_cities ?? []), ...parsed.excluded_cities])
-  return rule.cities.some(c => allowed.includes(c) && !excluded.has(c))
+  const allowed = jobCities(job)
+  return rule.cities.some(city => allowed.includes(normalizeCity(city)))
 }
 
 export function discovery(data: Inventory, scope: Scope, date?: string) {
   const applied = new Set(data.applications.map(a => a.job_key))
   const eligible: JobRecord[] = []
   const unresolved = new Set<string>()
+  const conditional: string[] = []
+  const broken = data.issues.some(i => ['invalid_library', 'invalid_archive', 'invalid_jobs'].includes(i.code))
   for (const job of data.jobs) {
-    if (applied.has(job.job_key) || !['exploring', 'preparing'].includes(job.stage) || job.availability === 'closed') continue
-    const { active, conflicts } = resolveKnowledge(data.records, { ...scope, job: job.job_key }, date)
-    const blocked = conflicts.filter(c => c.kind === 'constraint')
-    if (blocked.length) {
-      blocked.forEach(c => unresolved.add(c.id))
-      continue
-    }
-    const rule = [...active.values()].find(r => r.slot === 'search.cities')
-    if (cityMatch(job, rule)) eligible.push(job)
+    if (broken || applied.has(job.job_key) || !['exploring', 'preparing'].includes(job.stage) || job.availability === 'closed') continue
+    if (scope.job && job.job_key !== scope.job) continue
+    if (scope.employment && job.employment && scope.employment !== job.employment) continue
+    const known = scope.employment ?? job.employment
+    // An unclassified job may only be shown unconditionally if both searches agree.
+    const options = known ? [known] : ['full_time', 'internship'] as const
+    const decisions = options.map(employment => {
+      const { active, conflicts, stale } = resolveCurrent(data, { ...scope, employment, job: job.job_key }, date)
+      const blocked = [...conflicts, ...stale].filter(c => c.kind === 'constraint')
+      if (blocked.length) {
+        blocked.forEach(c => unresolved.add(c.id))
+        return false
+      }
+      const rule = [...active.values()].find(r => r.slot === 'search.cities')
+      return cityMatch(job, rule)
+    })
+    if (decisions.every(Boolean)) eligible.push(job)
+    else if (decisions.some(Boolean)) conditional.push(job.job_key)
   }
-  return { eligible, unresolved: [...unresolved] }
+  return { eligible, unresolved: [...unresolved], conditional }
 }
 
 // Search only discovers candidate documents. Keep the index ephemeral so a read
@@ -87,16 +96,13 @@ export async function careerContext(root: string, input: ContextRequest) {
   if (!application && (jobId || ['tailor_resume', 'fill_form'].includes(input.task)) && !job) throw new Error('未知岗位')
   const scope: Scope = { task: input.task }
   if (jobId) scope.job = jobId
-  if (input.employment) scope.employment = input.employment
-  const resolved = resolveKnowledge(data.records, scope, input.date)
-  const missing = new Set(data.issues.filter(i => i.code === 'source_changed').map(i => i.detail))
-  const active = [...resolved.active.values()].filter(r => {
-    if (missing.has(`${r.id}@${r.revision}`) || r.supports?.some(pin => missing.has(`${pin.id}@${pin.revision}`))) {
-      resolved.stale.push(r)
-      return false
-    }
-    return true
-  })
+  if (!application && job?.employment && input.employment && job.employment !== input.employment) {
+    throw new Error('岗位工作类型冲突')
+  }
+  const employment = input.employment ?? (!application ? job?.employment : undefined)
+  if (employment) scope.employment = employment
+  const resolved = resolveCurrent(data, scope, input.date)
+  const active = [...resolved.active.values()]
   const constraints = active.filter(r => r.kind === 'constraint' || r.kind === 'preference')
   const uncertainty = {
     conflicts: resolved.conflicts.map(r => r.id),
@@ -104,10 +110,11 @@ export async function careerContext(root: string, input: ContextRequest) {
     outdated: resolved.stale.map(r => r.id),
   }
   if (input.task === 'discover_jobs') {
-    const { eligible, unresolved } = discovery(data, scope, input.date)
+    const { eligible, unresolved, conditional } = discovery(data, scope, input.date)
     return stripUndefinedDeep({
-      scope, constraints, ...uncertainty, unresolved, candidates: eligible.map(j => ({
+      scope, constraints, ...uncertainty, unresolved, conditional, candidates: eligible.map(j => ({
         job_key: j.job_key, role: j.role, company: j.company, location: j.location, stage: j.stage,
+        employment: j.employment, rules: data.descriptions[j.job_key]?.rules,
         verified_at: j.verified_at, deadline: j.deadline, availability: j.availability,
         dossier: `career/jobs/dossiers/${j.job_key}.md`,
       })),

@@ -38,6 +38,7 @@ describe('workspace revisions, scopes and immutable submissions', () => {
       const result = await careerContext(root, { task: 'discover_jobs', date, employment })
       return 'candidates' in result ? result.candidates.map(j => j.job_key) : []
     }
+    expect(await search('2026-05-31')).toEqual([])
     expect(await search('2026-05-31', 'internship')).toEqual(['other'])
     expect(await search('2026-05-31', 'full_time')).toEqual(['local'])
     expect(await search('2026-06-01', 'internship')).toEqual(['local'])
@@ -133,6 +134,46 @@ describe('workspace revisions, scopes and immutable submissions', () => {
     expect(result.snapshot.issues.some(i => i.code === 'archive_drift')).toBe(true)
     expect(JSON.stringify(result.snapshot)).not.toContain('坏数据')
     await expect(recordApplication(root, { job_key: 'demo' })).rejects.toThrow('归档附件已变化')
+  })
+
+  it('does not let partially overlapping conditions, a stale source, or a guess change the baseline', async () => {
+    await upsertJob(root, { job_key: 'local', company: '甲', role: '合同', employment: 'full_time', location: '甲城市' })
+    await reviseKnowledge(root, [cities,
+      { ...cities, id: 'period', valid_until: '2026-06-30', cities: ['乙城'] },
+      { ...cities, id: 'contract', scope: { employment: 'full_time' }, cities: ['甲城'], sources: [source] },
+    ])
+    const search = async (date: string) => {
+      const result = await careerContext(root, { task: 'discover_jobs', date })
+      if (!('candidates' in result)) throw new Error('Missing candidates')
+      return result
+    }
+    expect((await search('2026-06-01')).unresolved).toEqual(['period', 'contract'])
+    expect((await search('2026-07-01')).candidates).toHaveLength(1)
+    await expect(reviseKnowledge(root, [{ ...cities, id: 'period', expected_revision: 1 }])).rejects.toThrow('限定')
+    await expect(reviseKnowledge(root, [{ ...cities, expected_revision: 1, author: 'agent', status: 'retracted' }]))
+      .rejects.toThrow('推测')
+    await writeFile(file('experiences/catalogue.md'), '资料已移除')
+    expect((await search('2026-07-01')).unresolved).toEqual(['contract'])
+    expect((await search('2026-07-01')).candidates).toHaveLength(0)
+  })
+
+  it('preserves extra CSV fields and freezes only the rules and JD of the active batch', async () => {
+    const original = { job_key: 'demo', company: '甲', role: '采编', batch: '第一期', verified_at: '2026-06-10' }
+    await upsertJob(root, { ...original, rules: '两次', jd_text: '资料采编', jd_kind: 'original' })
+    const path = file('jobs/jobs.csv')
+    const [header, row] = (await readFile(path, 'utf8')).trimEnd().split('\n')
+    await writeFile(path, `${header},备忘\n${row},"甲,乙"\n`)
+    await upsertJob(root, { ...original, rules: '一次', deduction: '需要走访', verified_at: '2026-06-12' })
+    await upsertJob(root, { ...original, rules: '旧规则', jd_text: '过期描述' })
+    const snapshot = await recordApplication(root, { job_key: 'demo' })
+    const jd = await readFile(join(snapshot.application_dir, 'jd.md'), 'utf8')
+    expect(jd).toContain('一次')
+    expect(jd).toContain('资料采编')
+    expect(jd).not.toMatch(/过期描述|旧规则|两次|需要走访/)
+    await upsertJob(root, { ...original, batch: '第二期', verified_at: '2026-06-13' })
+    expect((await inspectWorkspace(root)).descriptions.demo.rules).toBeUndefined()
+    expect(await readFile(path, 'utf8')).toContain('"甲,乙"')
+    expect(await readFile(join(snapshot.application_dir, 'jd.md'), 'utf8')).toEqual(jd)
   })
 
 })

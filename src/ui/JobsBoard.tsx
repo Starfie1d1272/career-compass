@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { parseCsvObjects } from '../core/csv.ts'
-import { JD_LABELS, dossierSummary, locationOptions } from '../core/dossier.ts'
+import { JD_LABELS, dossierSummary, jobCities } from '../core/dossier.ts'
 import { jobFromCsvRow, type JobRecord, type JobStage } from '../core/job-types.ts'
 import type { ApplicationSummaryItem } from '../core/application-types.ts'
 import type { WorkbenchData } from '../core/workbench.ts'
@@ -87,8 +87,7 @@ export function JobsBoard({ adapter, data, initialJob, refresh }: JobsBoardProps
       if (followed && !job.followed || hideClosed && job.availability === 'closed') return false
       if (stage !== 'all' && job.stage !== stage) return false
       if (inScope && !data?.eligible.includes(job.job_key)) return false
-      const options = locationOptions(job.location)
-      const cities = (job.cities ?? options.cities).filter(c => ![...options.excluded_cities, ...(job.excluded_cities ?? [])].includes(c))
+      const cities = jobCities(job)
       return !query || [job.company, job.role, job.job_key, job.batch, ...cities].join(' ').toLowerCase().includes(query)
     })
   }, [jobs, filter, followed, hideClosed, inScope, stage, sort, data])
@@ -163,6 +162,7 @@ export function JobsBoard({ adapter, data, initialJob, refresh }: JobsBoardProps
                 job.verified_at && `核验 ${job.verified_at}`, job.deadline && `截止 ${job.deadline}`].filter(Boolean).join(' · ')}</small>
             </div>
             {detail?.summary.jdExcerpt && <p><strong>{JD_LABELS[detail.summary.jdKind]}</strong>　{detail.summary.jdExcerpt}</p>}
+            {detail?.summary.rules && <p><strong>规则</strong>　{detail.summary.rules}</p>}
             {job.assessment && <p>{job.assessment}</p>}
             {job.next_action && <p>{job.next_action}</p>}
             {latest && <div data-testid={`latest-app-${key}`}>

@@ -7,6 +7,7 @@ export interface JobDescription {
   kind: JdKind
   text: string
   date: string
+  rules?: string
 }
 
 const fields: Record<string, keyof JobRecord> = {
@@ -40,7 +41,7 @@ export function separateHistory(markdown: string) {
 
 const marker = /^## JD · (招聘原文|要点转述|来源待核) · ([^\n]+)\r?\n([\s\S]*?)^<!-- end:jd -->/gm
 
-export function readDescription(md: string): JobDescription {
+function readJobText(md: string): JobDescription {
   const current = Array.from(md.matchAll(marker)).at(-1)
   if (current) {
     const kind = current[1] === '招聘原文' ? 'original' : current[1] === '要点转述' ? 'summary' : 'unknown'
@@ -60,6 +61,23 @@ export function readDescription(md: string): JobDescription {
   return { kind, text: /^待补充/.test(text) ? '' : text, date }
 }
 
+const ruleHeader = /^## 当批规则与门槛[ \t]*\r?$/gm
+
+export function readDescription(md: string): JobDescription {
+  const jd = readJobText(md)
+  const rules = md.replace(marker, '').split(ruleHeader).slice(1).at(-1)?.split(/^## /m)[0].trim()
+  return rules ? { ...jd, rules } : jd
+}
+
+// Move the previous heading into history even when a new batch has no known rules.
+export function updateRules(md: string, rules: string | undefined, batchChanged: boolean) {
+  const text = rules?.trim()
+  if (!batchChanged && (!text || readDescription(md).rules === text)) return md
+  const past = md.replace(new RegExp(`${marker.source}|${ruleHeader.source}`, 'gm'),
+    section => section.startsWith('## JD · ') ? section : '## 历史规则')
+  return text ? `${past.trimEnd()}\n\n## 当批规则与门槛\n${text}\n` : past
+}
+
 export function appendDescription(md: string, jd: JobDescription) {
   const current = readDescription(md)
   if (current.text === jd.text && current.kind === jd.kind && current.date === jd.date) return md
@@ -76,14 +94,14 @@ export function dossierSummary(markdown: string) {
     department: dossierField(markdown, '部门/团队'),
     channel: dossierField(markdown, '投递渠道'),
     channelSource: dossierField(markdown, '渠道出处'),
-    jdKind: jd.kind,
+    jdKind: jd.kind, rules: jd.rules,
     jdExcerpt: cleaned.length > 180 ? `${cleaned.slice(0, 180)}…` : cleaned,
   }
 }
 
 export function snapshotDescription(job: JobRecord, md: string) {
   const jd = readDescription(md)
-  const rules = md.split(/^## 当批规则与门槛\s*$/m)[1]?.split(/^## /m)[0].trim()
+  const rules = jd.rules
   return [
     `# ${job.company} · ${job.role}`,
     ...Object.entries(fields).map(([label, key]) => `- ${label}: ${job[key] || '待核'}`),
@@ -92,12 +110,22 @@ export function snapshotDescription(job: JobRecord, md: string) {
   ].join('\n')
 }
 
+export function normalizeCity(s: string) {
+  return s.trim().replace(/市$/, '')
+}
+
 export function locationOptions(raw: string) {
   const exclude: string[] = []
-  const split = (s: string) => s.split(/[、，,；;\/|\s]+/).map(c => c.trim().replace(/市$/, '')).filter(Boolean)
+  const split = (s: string) => s.split(/[、，,；;\/|\s]+/).map(normalizeCity).filter(Boolean)
   const included = raw.replace(/(?:不含|不包括|排除|除外|不支持|不在|不考虑)\s*([^）)；;]+)/g, (_, list: string) => {
     exclude.push(...split(list))
     return ' '
   }).replace(/[（()）]|亦含|可选[:：]?/g, ' ')
   return { cities: split(included).filter(city => !exclude.includes(city)), excluded_cities: exclude }
+}
+
+export function jobCities(job: JobRecord) {
+  const parsed = locationOptions(job.location)
+  const forbidden = new Set([...(job.excluded_cities ?? []), ...parsed.excluded_cities].map(normalizeCity))
+  return (job.cities ?? parsed.cities).map(normalizeCity).filter(c => c && !forbidden.has(c))
 }

@@ -1,6 +1,6 @@
 import { lstat, readFile, readdir, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -82,7 +82,7 @@ export function resolveWithinWorkspace(workspaceRoot: string, targetPath: string
   const root = resolve(workspaceRoot)
   const resolved = resolve(root, targetPath)
   const rel = relative(root, resolved)
-  if (rel.startsWith('..') || isAbsolute(rel)) {
+  if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
     throw new Error(`路径越界：${targetPath} 不在当前工作区 (${root}) 内。`)
   }
   return resolved
@@ -152,12 +152,9 @@ export function careerPaths(workspaceRoot: string) {
 
 export async function ensureCareerWorkspace(workspaceRoot: string) {
   const p = careerPaths(workspaceRoot)
-  await Promise.all([
-    mkdir(p.experiencesDir, { recursive: true }),
-    mkdir(p.dossiersDir, { recursive: true }),
-    mkdir(p.resumesDir, { recursive: true }),
-    mkdir(p.applicationsDir, { recursive: true }),
-  ])
+  const dirs = [p.experiencesDir, p.dossiersDir, p.resumesDir, p.applicationsDir]
+  await Promise.all(dirs.map(dir => workspaceFile(workspaceRoot, dir)))
+  await Promise.all(dirs.map(dir => mkdir(dir, { recursive: true })))
   return p
 }
 

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { parseCsvObjects } from './csv.ts'
 import { readJobs, writeJobsUnlocked } from './job-store.ts'
-import { appendDescription, dossierField, readDescription, separateHistory, type JdKind } from './dossier.ts'
+import { appendDescription, dossierField, readDescription, separateHistory, updateRules, type JdKind } from './dossier.ts'
 export { readJobs, writeJobsUnlocked }
 import {
   atomicWriteFile,
@@ -116,13 +116,19 @@ function dossierPath(workspaceRoot: string, jobKey: string): string {
   return resolveWithinWorkspace(careerPaths(workspaceRoot).dossiersDir, `${jobKey}.md`)
 }
 
-function buildDossierMarkdown(job: JobRecord, input: UpsertJobInput, existing?: string) {
+function buildDossierMarkdown(job: JobRecord, input: UpsertJobInput, existing?: string, prior?: JobRecord) {
   let md = separateHistory(existing || `# ${job.company} · ${job.role}\n\n## 基本信息\n- job_key: ${job.job_key}\n`)
+  if (prior && (prior.company !== job.company || prior.role !== job.role) &&
+      md.split(/\r?\n/, 1)[0] === `# ${prior.company} · ${prior.role}`) {
+    md = md.replace(/^#.*/, () => `# ${job.company} · ${job.role}`)
+  }
   const today = localTodayIso()
   const previous = readDescription(md)
   const date = input.source_date || input.verified_at || ''
   const failed = input.verification_failed
-  const stale = Boolean(previous.date && date && date < previous.date)
+  const observed = input.verified_at || input.source_date
+  const stale = Boolean((prior?.verified_at && observed && observed < prior.verified_at) ||
+    (previous.date && date && date < previous.date))
   const meta = {
     '职位ID': input.external_job_id, '部门/团队': input.department,
     '投递渠道': input.channel, '渠道出处': input.channel_source,
@@ -156,7 +162,8 @@ function buildDossierMarkdown(job: JobRecord, input: UpsertJobInput, existing?: 
     if (stale) add(`历史 JD（${date}）`, input.jd_text)
     else md = appendDescription(md, { text: input.jd_text.trim(), kind: input.jd_kind ?? 'unknown', date })
   }
-  add(stale || failed ? '历史规则' : '当批规则与门槛', input.rules)
+  if (stale || failed) add('历史规则', input.rules)
+  else md = updateRules(md, input.rules, !!prior && prior.batch !== job.batch)
   add('工作推演与缺口', input.deduction)
   add('对照与反馈', input.comparison)
   add('回执与反馈', input.receipt_note)
@@ -170,6 +177,7 @@ export interface UpsertJobInput {
   department?: string
   role: string
   location?: string
+  employment?: JobRecord['employment']
   cities?: string[]
   excluded_cities?: string[]
   jd_kind?: JdKind
@@ -221,7 +229,7 @@ async function readAllDossierIds(
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>()
   for (const j of jobs) {
-    const dp = dossierPath(workspaceRoot, j.job_key)
+    const dp = await workspaceFile(workspaceRoot, dossierPath(workspaceRoot, j.job_key))
     if (await exists(dp)) {
       const content = await readFile(dp, 'utf8')
       const extId = dossierField(content, '职位ID')
@@ -238,7 +246,9 @@ export async function upsertJob(
   return withWorkspaceLock(workspaceRoot, async () => {
     await ensureCareerWorkspace(workspaceRoot)
     const jobs = await readJobs(workspaceRoot)
-    if (new Set(jobs.map(j => j.job_key)).size !== jobs.length) throw new Error('重复岗位标识')
+    for (const cities of [input.cities, input.excluded_cities]) {
+      if (cities?.some(city => !city.trim() || city.includes('|'))) throw new Error('城市格式无效')
+    }
     const batch = (input.batch ?? '').trim()
     const company = input.company.trim()
     const role = input.role.trim()
@@ -306,6 +316,7 @@ export async function upsertJob(
         role: keep ? prev.role : role || prev.role,
         location: keep ? prev.location : input.location?.trim() || prev.location,
         source_url: keep ? prev.source_url : input.source_url?.trim() || prev.source_url,
+        employment: keep ? prev.employment : input.employment ?? prev.employment,
         cities: keep ? prev.cities : input.cities ?? (changed ? undefined : prev.cities),
         excluded_cities: keep ? prev.excluded_cities : input.excluded_cities ?? (changed ? undefined : prev.excluded_cities),
         verified_at: keep
@@ -336,7 +347,7 @@ export async function upsertJob(
       jobs[existingIdx] = savedJob
       dp = await workspaceFile(workspaceRoot, dossierPath(workspaceRoot, savedJob.job_key))
       const prevDossier = (await exists(dp)) ? await readFile(dp, 'utf8') : undefined
-      await atomicWriteFile(dp, buildDossierMarkdown(savedJob, stale ? { ...input, verification_failed: true, failure_note: `历史核验 ${observed}` } : input, prevDossier))
+      await atomicWriteFile(dp, buildDossierMarkdown(savedJob, input, prevDossier, prev))
       status = 'updated'
     } else {
       const jobKey =
@@ -349,6 +360,7 @@ export async function upsertJob(
         batch,
         role,
         location: input.location?.trim() ?? '',
+        employment: input.employment,
         cities: input.cities,
         excluded_cities: input.excluded_cities,
         source_url: input.source_url?.trim() ?? '',

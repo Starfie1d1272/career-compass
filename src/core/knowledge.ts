@@ -89,26 +89,29 @@ function validateRecord(record: Knowledge, previous: Knowledge[]) {
   }
   if (cities !== undefined && (kind !== 'constraint' || slot !== 'search.cities' || !cities.length)) throw new Error('城市限制需要 search.cities')
   if (slot === 'search.cities' && !cities?.length) throw new Error('缺少城市范围')
-  if (valid_from) day(valid_from)
-  if (valid_until) day(valid_until)
+  if (valid_from !== undefined) day(valid_from)
+  if (valid_until !== undefined) day(valid_until)
   if (valid_from && valid_until && valid_until < valid_from) throw new Error('有效期倒置')
   const last = previous.findLast(r => r.id === id)
   if (revision !== (last?.revision ?? 0) + 1) throw new Error(`版本冲突 ${id}`)
   if (last && (last.kind !== kind || last.slot !== slot || scopeKey(last.scope) !== scopeKey(scope))) {
     throw new Error(`范围或类型变化，请使用独立标识 ${id}`)
   }
-  if (last && ((valid_until && valid_until !== last.valid_until) || (last.valid_from && !valid_from))) {
+  if (last && (valid_until !== last.valid_until || valid_from !== last.valid_from)) {
     throw new Error('临时限定请新增独立记录')
   }
   if (status === 'confirmed' && (author === 'agent' ||
     (['expression', 'preference', 'assessment', 'constraint', 'decision'].includes(kind) && author !== 'user'))) {
     throw new Error(`缺少本人确认 ${id}`)
   }
+  if (last && last.author !== 'agent' && author === 'agent') throw new Error('Agent 推测须使用独立标识')
   if (last && last.status === 'confirmed' && status === 'proposed') throw new Error('候选记录须使用独立标识')
   if (status === 'confirmed' && !record.origin?.trim() && !record.sources?.length && !record.supports?.length) {
     throw new Error(`缺少来源 ${id}`)
   }
   if (kind === 'expression' && status === 'confirmed' && !record.supports?.length) throw new Error('认可表达须固定事实版本')
+  if (record.sources !== undefined && !Array.isArray(record.sources) ||
+      record.supports !== undefined && !Array.isArray(record.supports)) throw new Error(`引用格式无效 ${id}`)
   for (const src of record.sources ?? []) {
     requireId(src.id)
     if (!src.quote?.trim()) throw new Error(`缺少引文 ${id}`)
@@ -126,6 +129,10 @@ export async function readLibrary(root: string): Promise<Library> {
   const library = parse(raw) as Library
   if (library?.version !== 1 || !Array.isArray(library.records) || !Array.isArray(library.reviews ?? [])) throw new Error('知识库格式无效')
   const prior: Knowledge[] = []
+  for (const review of library.reviews ?? []) {
+    if (!/^[a-f0-9]{64}$/.test(review.fingerprint) || !['accurate', 'rewrite'].includes(review.verdict) ||
+        !review.reason?.trim()) throw new Error('复核记录无效')
+  }
   for (const entry of library.records) {
     validateRecord(entry, prior)
     prior.push(entry)
@@ -152,13 +159,13 @@ export function currentVersions(records: Knowledge[], date = localTodayIso(), kn
 function narrower(a: Knowledge, b: Knowledge) {
   if (!matchesScope(b, a.scope ?? {})) return false
   const contained = (a.valid_from ?? '') >= (b.valid_from ?? '') && (a.valid_until ?? '∞') <= (b.valid_until ?? '∞')
-  return scopeKey(a.scope) !== scopeKey(b.scope) ||
-    (contained && (a.valid_from !== b.valid_from || a.valid_until !== b.valid_until))
+  return contained && (scopeKey(a.scope) !== scopeKey(b.scope) ||
+    a.valid_from !== b.valid_from || a.valid_until !== b.valid_until)
 }
 
-export function resolveKnowledge(records: Knowledge[], scope: Scope, date = localTodayIso(), knownAt?: string) {
+export function resolveKnowledge(records: Knowledge[], scope: Scope, date = localTodayIso(), unavailable?: ReadonlySet<string>) {
   validateScope(scope)
-  const relevant = [...currentVersions(records, day(date), knownAt).values()].filter(r => matchesScope(r, scope))
+  const relevant = [...currentVersions(records, day(date)).values()].filter(r => matchesScope(r, scope))
   const candidates = relevant.filter(r => r.status === 'confirmed' || r.status === 'disputed')
   const effective = candidates.filter(r => !r.slot || !candidates.some(other =>
     other.slot === r.slot && narrower(other, r)))
@@ -169,7 +176,8 @@ export function resolveKnowledge(records: Knowledge[], scope: Scope, date = loca
   // References are always to earlier revisions. Iterate in creation order.
   for (const record of records) {
     if (active.get(record.id) !== record) continue
-    if (record.supports?.some(pin => active.get(pin.id)?.revision !== pin.revision)) {
+    if (unavailable?.has(`${record.id}@${record.revision}`) ||
+        record.supports?.some(pin => active.get(pin.id)?.revision !== pin.revision)) {
       stale.push(record)
       active.delete(record.id)
     }
@@ -196,6 +204,11 @@ export async function reviseKnowledge(root: string, inputs: KnowledgeInput[]) {
       const entry: Knowledge = { ...body, revision: expected_revision + 1, recorded_at: new Date().toISOString() }
       validateRecord(entry, library.records)
       if (entry.status === 'confirmed') {
+        if (entry.supports?.length) {
+          const date = entry.valid_from && entry.valid_from > localTodayIso() ? entry.valid_from : localTodayIso()
+          const { active } = resolveKnowledge(library.records, entry.scope ?? {}, date)
+          if (pinIssues(active, entry.supports).length) throw new Error(`事实已变更 ${entry.id}`)
+        }
         for (const source of entry.sources ?? []) {
           const text = await readOptional(await workspaceFile(root, `career/experiences/${source.id}.md`))
           if (!text?.replace(/\s+/g, ' ').includes(source.quote.trim().replace(/\s+/g, ' '))) {

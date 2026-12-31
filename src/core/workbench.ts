@@ -1,6 +1,6 @@
-import { inspectWorkspace, type Inventory } from './workspace.ts'
+import { inspectWorkspace, resolveCurrent, type Inventory } from './workspace.ts'
 import { impacts } from './impact.ts'
-import { currentVersions, resolveKnowledge } from './knowledge.ts'
+import { currentVersions } from './knowledge.ts'
 import { discovery } from './context.ts'
 import { stripUndefinedDeep } from './io.ts'
 
@@ -18,12 +18,12 @@ export function resumeItems(data: Inventory) {
 
 export async function workbench(root: string) {
   const data = await inspectWorkspace(root, true)
-  const { eligible, unresolved } = discovery(data, { task: 'discover_jobs' })
+  const { eligible, unresolved, conditional } = discovery(data, { task: 'discover_jobs' })
   const current = [...currentVersions(data.records).values()]
-  const search = resolveKnowledge(data.records, { task: 'discover_jobs' })
+  const search = resolveCurrent(data, { task: 'discover_jobs' })
   return stripUndefinedDeep({
     ...data, impacts: impacts(data), current: current.map(r => `${r.id}@${r.revision}`),
-    resumeItems: resumeItems(data), eligible: eligible.map(j => j.job_key), unresolved,
+    resumeItems: resumeItems(data), eligible: eligible.map(j => j.job_key), unresolved, conditional,
     constraints: [...search.active.values()].filter(r => r.kind === 'constraint'),
   })
 }

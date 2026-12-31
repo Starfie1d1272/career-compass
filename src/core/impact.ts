@@ -1,8 +1,8 @@
 import { claimIssues, normalizeWhitespace, sha256Hex, type ResolvedEvidenceClaim } from './evidence.ts'
-import { currentVersions, matchesScope, pinned, readLibrary, resolveKnowledge, saveLibrary,
+import { currentVersions, matchesScope, pinned, readLibrary, saveLibrary,
   type Knowledge, type Pin, type Review, type Scope, type Source } from './knowledge.ts'
 import { requireId, withWorkspaceLock } from './io.ts'
-import { inspectWorkspace, type Inventory, type Material } from './workspace.ts'
+import { inspectWorkspace, resolveCurrent, type Inventory, type Material } from './workspace.ts'
 
 export interface Impact {
   id: string
@@ -54,7 +54,7 @@ export function impacts(data: Inventory, target?: string): Impact[] {
   const verdicts = new Map(data.reviews.map(r => [r.fingerprint, r]))
   for (const material of data.materials) {
     const scope = materialScope(material)
-    const { active } = resolveKnowledge(data.records, scope)
+    const { active } = resolveCurrent(data, scope)
     for (const claim of material.claims) {
       const deps = dependencies(data.records, claim)
       const invalid = claimIssues(claim, data.records, active)
