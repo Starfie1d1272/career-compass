@@ -22,7 +22,7 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  it('handles MCP initialize, tools/list, and tools/call for all 4 core tools', async () => {
+  it('handles MCP initialize, tools/list, and tools/call for core tools', async () => {
     const initResp = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' }, root)
     expect(initResp?.result).toMatchObject({ serverInfo: { name: 'career-compass' } })
 
@@ -33,6 +33,13 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
       'career_update_status',
       'career_validate_resume',
       'career_record_application',
+      'career_context',
+      'career_check',
+      'career_migrate',
+      'career_revise',
+      'career_impact',
+      'career_review',
+      'career_material',
     ])
 
     const callResp = await handleMcpRequest(

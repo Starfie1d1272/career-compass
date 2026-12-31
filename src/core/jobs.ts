@@ -27,7 +27,7 @@ import {
   type JobRecord,
   type JobStage,
 } from './job-types.ts'
-import { recordApplicationUnlocked } from './applications.ts'
+import { recordApplicationUnlocked, type RecordApplicationResult } from './applications.ts'
 
 export {
   jobFromCsvRow,
@@ -401,6 +401,7 @@ export interface StatusConflict {
 export interface UpdateJobStatusInput {
   job_key: string
   followed?: boolean
+  applied_at?: string
   toggle_follow?: boolean
   stage?: JobStage
   availability?: JobAvailability
@@ -412,7 +413,7 @@ export interface UpdateJobStatusInput {
 }
 
 export type UpdateJobStatusResult =
-  | { readonly status: 'updated'; readonly job: JobRecord }
+  | { readonly status: 'updated'; readonly job: JobRecord; readonly application?: RecordApplicationResult }
   | { readonly status: 'not_found'; readonly message: string }
   | { readonly status: 'conflict'; readonly job: JobRecord; readonly conflicts: StatusConflict[] }
 
@@ -448,15 +449,14 @@ export async function updateJobStatus(
       }
     }
 
-    if (input.stage === 'applied') {
-      const app = await recordApplicationUnlocked(workspaceRoot, { job_key: current.job_key })
-      current.stage = app.job_stage
-    }
+    const application = input.stage === 'applied'
+      ? await recordApplicationUnlocked(workspaceRoot, { job_key: current.job_key, applied_at: input.applied_at })
+      : undefined
 
     const next: JobRecord = {
       ...current,
       followed: input.toggle_follow ? !current.followed : (input.followed ?? current.followed),
-      stage: input.stage === 'applied' ? current.stage : input.stage ?? current.stage,
+      stage: application?.job_stage ?? input.stage ?? current.stage,
       availability: input.availability ?? current.availability,
       assessment: input.assessment !== undefined ? input.assessment : current.assessment,
       deadline: input.deadline !== undefined ? input.deadline : current.deadline,
@@ -466,7 +466,7 @@ export async function updateJobStatus(
 
     jobs[idx] = next
     await writeJobsUnlocked(workspaceRoot, jobs)
-    return { status: 'updated', job: next }
+    return { status: 'updated', job: next, ...(application && { application }) }
   })
 }
 

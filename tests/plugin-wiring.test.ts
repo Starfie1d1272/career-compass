@@ -71,6 +71,13 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
       'career_update_status',
       'career_validate_resume',
       'career_record_application',
+      'career_context',
+      'career_check',
+      'career_migrate',
+      'career_revise',
+      'career_impact',
+      'career_review',
+      'career_material',
     ])
     expect(commands).toEqual(['career'])
     expect(provider).not.toBeNull()

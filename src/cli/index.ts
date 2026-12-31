@@ -50,8 +50,8 @@ function printHelp(): void {
       `  exec            Execute a core tool directly without MCP (${toolNames}).`,
       '  inspect-layout  Measure real A4 pagination, overflow, and orphan bullets in headless Chrome.',
       '  setup           Auto-configure MCP for Antigravity / Cursor, or print one-line commands for Claude Code / Codex.',
-      '  mcp             Start stdio MCP server exposing the 4 career_* tools.',
-      '  ui              Start local browser workbench (Jobs Board + Resume Preview + Evidence + Print PDF).',
+      '  mcp             Start stdio MCP server exposing career_* tools.',
+      '  ui              Start local browser workbench (Knowledge + Jobs + Materials + Applications).',
       '',
     ].join('\n'),
   )
