@@ -4,6 +4,7 @@ import { inspectWorkspace, type Inventory } from './workspace.ts'
 import { readOptional, stripUndefinedDeep, workspaceFile } from './io.ts'
 import { resolveKnowledge, tasks, type Knowledge, type Scope, type Task } from './knowledge.ts'
 import { impacts } from './impact.ts'
+import type { Artifact } from './application-types.ts'
 import type { JobRecord } from './job-types.ts'
 
 export interface ContextRequest {
@@ -76,15 +77,16 @@ async function findExperiences(root: string, data: Inventory, query: string, lin
 
 export async function careerContext(root: string, input: ContextRequest) {
   if (!tasks.includes(input.task)) throw new Error('未知任务')
-  const data = await inspectWorkspace(root)
+  const data = await inspectWorkspace(root, input.task === 'interview')
+  if (input.application && input.task !== 'interview') throw new Error('投递标识仅用于面试')
   const application = input.application && data.applications.find(a => a.application_id === input.application)
   if ((input.application || input.task === 'interview') && !application) throw new Error('请选择实际投递记录')
   if (application && input.job && input.job !== application.job_key) throw new Error('投递与岗位不一致')
   const jobId = application ? application.job_key : input.job
   const job = data.jobs.find(j => j.job_key === jobId)
-  if ((jobId || ['tailor_resume', 'fill_form'].includes(input.task)) && !job) throw new Error('未知岗位')
+  if (!application && (jobId || ['tailor_resume', 'fill_form'].includes(input.task)) && !job) throw new Error('未知岗位')
   const scope: Scope = { task: input.task }
-  if (job) scope.job = job.job_key
+  if (jobId) scope.job = jobId
   if (input.employment) scope.employment = input.employment
   const resolved = resolveKnowledge(data.records, scope, input.date)
   const missing = new Set(data.issues.filter(i => i.code === 'source_changed').map(i => i.detail))
@@ -126,14 +128,19 @@ export async function careerContext(root: string, input: ContextRequest) {
   const related = active.filter(r => included.has(r.id) || r.supports?.some(p => included.has(p.id)))
   const current = { documents, knowledge: related, ...uncertainty }
   if (application) {
-    const artifacts = []
+    const issues = data.issues.filter(i => i.path.startsWith(`career/applications/${application.application_id}/`))
+    const artifacts: (Artifact & { path: string; text?: string; damaged?: boolean })[] = []
     for (const file of application.artifacts ?? []) {
       const path = `career/applications/${application.application_id}/${file.file}`
-      const text = /\.(md|txt)$/.test(file.file) ? await readOptional(await workspaceFile(root, path)) : undefined
-      artifacts.push({ ...file, path, text })
+      const damaged = issues.some(i => i.path === path && i.code === 'archive_drift')
+      const text = !damaged && /\.(md|txt)$/.test(file.file) ? await readOptional(await workspaceFile(root, path)) : undefined
+      artifacts.push({ ...file, path, text, ...(damaged && { damaged }) })
     }
+    const resumes = selected.filter(m => m.kind === 'resume').map(m => ({
+      path: m.path, state: artifacts.find(a => a.path === m.path)?.state, claims: m.claims.map(c => c.text),
+    }))
     return stripUndefinedDeep({
-      scope, snapshot: { application, artifacts, claims: selected.filter(m => m.kind === 'resume').flatMap(m => m.claims.map(c => c.text)) },
+      scope, snapshot: { application, artifacts, resumes, issues, claims: resumes.length === 1 ? resumes[0].claims : [] },
       current, later: related.filter(r => application.recorded_at && r.recorded_at > application.recorded_at),
     })
   }

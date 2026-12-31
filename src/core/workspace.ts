@@ -33,6 +33,7 @@ export interface Material {
   reason?: string
   employment?: Scope['employment']
   source?: string
+  mapping?: string
 }
 
 export interface Experience {
@@ -58,8 +59,16 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
   const read = async (path: string) => readOptional(await workspaceFile(root, path))
   const names = async (dir: string) => (await listEntries(await workspaceFile(root, dir)))
     .filter(entry => entry.isFile()).map(entry => entry.name)
-  const library = await readLibrary(root)
-  const jobs = await readJobs(root)
+  const library: Library = await readLibrary(root).catch(error => {
+    if (!audit) throw error
+    report('invalid_library', 'career/knowledge.yml', String(error))
+    return { version: 1 as const, records: [], reviews: [] }
+  })
+  const jobs = await readJobs(root).catch(error => {
+    if (!audit) throw error
+    report('invalid_jobs', 'career/jobs/jobs.csv', String(error))
+    return []
+  })
   const byJob = new Map(jobs.map(j => [j.job_key, j]))
   const descriptions: Record<string, JobDescription> = Object.create(null)
   if (byJob.size !== jobs.length) report('duplicate_job', 'career/jobs/jobs.csv')
@@ -104,23 +113,25 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
   }
 
   const materials: Material[] = []
-  const add = async (path: string, id: string, kind: Material['kind'], mapping: string,
-    job?: string, application?: string, plan?: MaterialPlan) => {
+  const add = async (path: string, id: string, kind: Material['kind'], mapping: string | undefined,
+    job?: string, application?: string, plan?: MaterialPlan, frozenTitle?: string) => {
     const raw = await read(path)
     if (raw === undefined) { report('missing_output', path); return }
     const hash = sha256Hex(raw)
-    const side = await read(mapping)
+    const side = mapping && await read(mapping)
     let evidence: EvidenceFile | undefined
-    if (side) {
+    if (side && mapping) {
       try {
         const data = JSON.parse(side) as EvidenceFile
-        if (!Array.isArray(data.claims) || !data.claims.every(c => typeof c.text === 'string' && Array.isArray(c.sources))) {
+        if (!Array.isArray(data.claims) || !data.claims.every((c: ResolvedEvidenceClaim) => typeof c.text === 'string' && Array.isArray(c.sources)
+          && c.sources.every(s => typeof s.id === 'string' && typeof s.quote === 'string')
+          && (!c.supports || Array.isArray(c.supports) && c.supports.every(p => p?.id && Number.isInteger(p.revision))))) {
           throw new Error('claims')
         }
-        evidence = data
+        if (data.resume_sha256 !== hash) report('evidence_drift', mapping)
+        else evidence = data
       } catch { report('invalid_evidence', mapping) }
     } else if (kind === 'resume' || plan) report('missing_evidence', path, '', application ? 'review' : 'error')
-    if (evidence && evidence.resume_sha256 !== hash) report('evidence_drift', mapping)
     if (plan?.rendered && (hash !== plan.rendered.output || !side || sha256Hex(side) !== plan.rendered.evidence)) {
       report('edited_output', path)
     }
@@ -134,6 +145,7 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
         const visible = enumerateVisibleBullets(parsed.document)
         for (const bullet of visible) {
           if (bullet.itemName && bullet.sectionId !== 'basics' && !order.includes(bullet.itemName)) order.push(bullet.itemName)
+          if (!evidence) claims.push({ text: bullet.text, pointer: bullet.pointer, sources: [], verified: false })
           if (evidence && claims.filter(c => c.pointer === bullet.pointer && c.text === bullet.text).length !== 1) {
             report('unmapped_claim', path, bullet.pointer)
           }
@@ -165,10 +177,10 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
       }
     }
     const position = job && byJob.get(job)
-    const label = position ? `${position.company} · ${position.role}` : title || id
+    const label = frozenTitle || (position ? `${position.company} · ${position.role}` : title || id)
     materials.push({
       id, path, kind, title: label, updatedAt: (await stat(await workspaceFile(root, path))).mtimeMs, claims, order,
-      ...(job && { job }), ...(application && { application }),
+      ...(job && { job }), ...(application && { application }), ...(mapping && { mapping }),
       ...(plan && { focus: plan.focus, reason: plan.reason, employment: plan.employment, source: materialPaths(id, kind).source }),
     })
   }
@@ -207,15 +219,17 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
   }
 
   const applications: ApplicationSummaryItem[] = []
-  const archives = await listArchives(root)
+  const archives = await listArchives(root, (id, error) =>
+    report('invalid_archive', `career/applications/${id}/manifest.yml`, String(error)))
   for (const { summary, manifest, files } of archives) {
     applications.push(summary)
     const { application_id: id, job_key: job } = manifest
     const path = `career/applications/${id}`
     if (!byJob.has(job)) report('unknown_job', path, job)
     if (!files.has('outcome.md')) report('missing_log', path, '', 'review')
+    const damaged = new Set(audit ? await archiveErrors(root, manifest) : [])
     if (audit) {
-      for (const name of await archiveErrors(root, manifest)) report('archive_drift', `${path}/${name}`)
+      for (const name of damaged) report('archive_drift', `${path}/${name}`)
       for (const name of files) {
         if (!name.startsWith('.') && !['manifest.yml', 'outcome.md'].includes(name) && !manifest.artifacts.some(a => a.file === name)) {
           report('unlisted_artifact', `${path}/${name}`, '', 'review')
@@ -224,9 +238,12 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
     }
     for (const artifact of manifest.artifacts) {
       if (artifact.kind === 'resume' || artifact.kind === 'web_form') {
-        const mapping = artifact.kind === 'resume' ? 'evidence.json' : 'web-form.evidence.json'
-        await add(`${path}/${artifact.file}`, id, artifact.kind === 'resume' ? 'resume' : 'form',
-          `${path}/${mapping}`, job, id)
+        if (damaged.has(artifact.file)) continue
+        const resume = artifact.kind === 'resume'
+        const mapping = manifest.artifacts.find(a => a.kind === (resume ? 'evidence' : 'form_evidence') &&
+          (a.for_file ? a.for_file === artifact.file : /^(?:resume\.ya?ml|web-form\.md)$/.test(artifact.file)))
+        const mapped = mapping && !damaged.has(mapping.file) ? `${path}/${mapping.file}` : undefined
+        await add(`${path}/${artifact.file}`, id, resume ? 'resume' : 'form', mapped, job, id, undefined, manifest.title)
       }
     }
   }

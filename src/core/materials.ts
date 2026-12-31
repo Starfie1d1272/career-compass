@@ -1,4 +1,4 @@
-import { parse, stringify } from 'yaml'
+import { parse, parseDocument, stringify } from 'yaml'
 import { isDeepStrictEqual } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import {
@@ -6,7 +6,7 @@ import {
   type EvidenceFile, type ExcludedClaimInput, type ResolvedEvidenceClaim,
 } from './evidence.ts'
 import { atomicWriteFile, exists, readOptional, requireId, withWorkspaceLock, workspaceFile } from './io.ts'
-import { pinned, readLibrary, resolveKnowledge, type Knowledge, type Pin, type Scope } from './knowledge.ts'
+import { pinned, readLibrary, resolveKnowledge, validateScope, type Knowledge, type Pin, type Scope } from './knowledge.ts'
 
 export type MaterialKind = 'resume' | 'form'
 export interface MaterialPlan {
@@ -39,6 +39,11 @@ export function parsePlan(raw: string) {
   if (plan?.version !== 1 || !plan.document || typeof plan.document !== 'object' ||
     Array.isArray(plan.document)) throw new Error('选材源稿无效')
   if (plan.job_key !== undefined) requireId(plan.job_key)
+  if (plan.employment !== undefined) validateScope({ employment: plan.employment })
+  if (plan.focus !== undefined && (!Array.isArray(plan.focus) || plan.focus.some(s => typeof s !== 'string'))) {
+    throw new Error('选材重点格式无效')
+  }
+  if (plan.reason !== undefined && typeof plan.reason !== 'string') throw new Error('选材理由格式无效')
   return plan
 }
 
@@ -165,17 +170,22 @@ export async function renderMaterial(root: string, id: string, kind: MaterialKin
   const mapping = await workspaceFile(root, paths.evidence)
   const old = await readOptional(target)
   const oldSide = await readOptional(mapping)
+  const unchanged = oldSide !== undefined &&
+    isDeepStrictEqual({ ...JSON.parse(oldSide), generated_at: null }, { ...JSON.parse(sidecar), generated_at: null })
   if ((old !== undefined && old !== output && sha256Hex(old) !== plan.rendered?.output) ||
-      (oldSide !== undefined && sha256Hex(oldSide) !== plan.rendered?.evidence &&
-       !isDeepStrictEqual({ ...JSON.parse(oldSide), generated_at: null }, { ...JSON.parse(sidecar), generated_at: null }))) {
+      (oldSide !== undefined && !unchanged && sha256Hex(oldSide) !== plan.rendered?.evidence)) {
     throw new Error(`生成稿有手工改动 ${id}`)
   }
   if (await readFile(source, 'utf8') !== raw) throw new Error('选材源稿已变化')
+  const rendered = { source: digest, output: sha256Hex(output), evidence: sha256Hex(unchanged ? oldSide : sidecar) }
+  const yaml = parseDocument(raw)
+  yaml.set('rendered', rendered)
+  const next = yaml.toString({ lineWidth: 0 })
+  if (planDigest(parsePlan(next)) !== digest) throw new Error('选材源稿无法无损更新')
   if (output !== old) await atomicWriteFile(target, output)
-  await atomicWriteFile(mapping, sidecar)
-  plan.rendered = { source: digest, output: sha256Hex(output), evidence: sha256Hex(sidecar) }
-  await atomicWriteFile(source, serialize(plan))
-  return { ...paths, claims: claims.length, sha256: plan.rendered.output }
+  if (!unchanged) await atomicWriteFile(mapping, sidecar)
+  if (!isDeepStrictEqual(rendered, plan.rendered)) await atomicWriteFile(source, next)
+  return { ...paths, claims: claims.length, sha256: rendered.output }
 }
 
 export function materialCommand(root: string, input: {

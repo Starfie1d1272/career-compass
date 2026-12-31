@@ -107,4 +107,32 @@ describe('workspace revisions, scopes and immutable submissions', () => {
     expect(state.stale.map(r => r.id)).toEqual([expression.id])
     expect(await readFile(file('forms/base.md'), 'utf8')).toBe('手工补充')
   })
+  it('pairs each supplement with its own evidence and isolates a damaged archive file', async () => {
+    await upsertJob(root, { job_key: 'demo', company: '甲', role: '采编', jd_text: '编目' })
+    await mkdir(file('forms'))
+    const record = async (text: string) => {
+      const path = file('forms/demo.yml')
+      const prior = await readFile(path, 'utf8').catch(() => '')
+      const plan = prior ? prior.replace('编目七件', text)
+        : stringify({ version: 1, document: { 项目: { text, sources: [source] } } })
+      await writeFile(path, plan)
+      await materialCommand(root, { action: 'render', kind: 'form', id: 'demo' })
+      return recordApplication(root, { job_key: 'demo', web_form_path: 'career/forms/demo.md',
+        web_form_state: 'read_back', web_form_coverage: 'partial' })
+    }
+    const first = await record('编目七件')
+    const second = await record('复查三件')
+    const forms = second.artifacts.filter(a => a.kind === 'web_form')
+    expect(forms).toHaveLength(2)
+    const entries = (await inspectWorkspace(root, true)).materials.filter(m => m.application)
+    expect(entries.map(m => m.claims[0].text).sort()).toEqual(['复查三件', '编目七件'])
+    expect(new Set(entries.map(m => m.mapping)).size).toBe(2)
+    await writeFile(join(first.application_dir, forms[0].file), '坏数据')
+    const result = await careerContext(root, { task: 'interview', application: first.application_id })
+    if (!('snapshot' in result)) throw new Error('Missing snapshot')
+    expect(result.snapshot.issues.some(i => i.code === 'archive_drift')).toBe(true)
+    expect(JSON.stringify(result.snapshot)).not.toContain('坏数据')
+    await expect(recordApplication(root, { job_key: 'demo' })).rejects.toThrow('归档附件已变化')
+  })
+
 })

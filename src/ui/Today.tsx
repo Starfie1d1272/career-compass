@@ -5,6 +5,7 @@ import type { CareerUiAdapter } from './adapter.ts'
 import { decorateAndSortJobs, getLocalTodayIso } from './board-logic.ts'
 
 const labels: Record<string, string> = {
+  invalid_library: '知识库格式', invalid_archive: '归档格式', invalid_jobs: '岗位格式',
   missing_evidence: '缺少证据', metadata_drift: '档案差异', missing_jd: '缺少 JD', orphan_evidence: '孤立证据',
   orphan_dossier: '孤立档案', stage_drift: '进度不一致', missing_application: '缺少归档', unknown_job: '岗位未关联',
   missing_dossier: '缺少档案', source_changed: '原文已变', invalid_resume: '简历格式', missing_output: '待生成',
@@ -76,7 +77,7 @@ export function Today({ data, adapter, openJob, openApp, refresh }: {
         {data.applications.slice(0, 5).map(app => {
           const job = data.jobs.find(j => j.job_key === app.job_key)
           return <button key={app.application_id} className="cc-line" onClick={() => openApp(app.application_id)}>
-            <span>{job ? `${job.company} · ${job.role}` : app.application_id}</span>
+            <span>{app.title || (job ? `${job.company} · ${job.role}` : app.application_id)}</span>
             <small>{app.applied_at || '日期待核'}</small>
           </button>
         })}

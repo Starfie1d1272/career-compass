@@ -20,6 +20,7 @@ export interface ResumePreviewViewProps {
   readonly resumeRelPath: string
   readonly rawBytes: Uint8Array | null
   readonly adapter: CareerUiAdapter
+  readonly mapping?: string | null
   readonly impacts?: Impact[]
   readonly trace?: (id: string) => void
 }
@@ -120,10 +121,11 @@ export function ResumePreviewView({
   rawBytes,
   adapter,
   impacts,
+  mapping,
   trace,
 }: ResumePreviewViewProps): ReactNode {
   const isArchived = useMemo(() => isArchivedResumePath(resumeRelPath), [resumeRelPath])
-  const evidenceRelPath = useMemo(() => deriveEvidenceRelPath(resumeRelPath), [resumeRelPath])
+  const evidenceRelPath = mapping === undefined ? deriveEvidenceRelPath(resumeRelPath) : mapping
 
   const [yamlHash, setYamlHash] = useState<string | null>(null)
   const [evidenceRaw, setEvidenceRaw] = useState<string | null>(null)

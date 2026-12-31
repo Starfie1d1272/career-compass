@@ -26,7 +26,7 @@ export async function migrate(root: string, options: { apply?: boolean; capture_
         await atomicWriteFile(file, next)
       })
     }
-    for (const { legacy, manifest, dir } of await listArchives(root)) {
+    for (const { legacy, manifest, dir } of check.ok ? await listArchives(root) : []) {
       if (!legacy) continue
       actions.push({ action: 'manifest', path: `career/applications/${manifest.application_id}/manifest.yml` })
       writes.push(async () => {

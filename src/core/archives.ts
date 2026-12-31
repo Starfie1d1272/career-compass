@@ -8,6 +8,7 @@ import { outcomeField, parseOutcomeSummary, type ApplicationManifest, type Artif
 export const filenames: Record<ArtifactKind, string> = {
   jd: 'jd.md', resume: 'resume.yml', evidence: 'evidence.json', pdf: 'resume.pdf',
   web_form: 'web-form.md', receipt: 'receipt.md', rules: 'rules.md', plan: 'plan.yml',
+  form_evidence: 'web-form.evidence.json', form_plan: 'web-form.plan.yml',
 }
 
 export async function readArchive(root: string, id: string) {
@@ -32,7 +33,7 @@ export async function readArchive(root: string, id: string) {
       const actual = header.material_source === '实际提交件'
       const state = kind === 'pdf' && actual ? 'submitted'
         : kind === 'resume' && header.material_source.startsWith('当时草稿') ? 'draft'
-        : ['jd', 'rules', 'evidence', 'plan', 'receipt'].includes(kind) ? 'snapshot' : 'unconfirmed'
+        : ['jd', 'rules', 'evidence', 'plan', 'receipt', 'form_evidence', 'form_plan'].includes(kind) ? 'snapshot' : 'unconfirmed'
       manifest.artifacts.push({
         kind, file, state, sha256: sha256Hex(await readFile(join(dir, file))),
         ...(kind === 'web_form' && { coverage: 'unknown' as const }),
@@ -44,9 +45,22 @@ export async function readArchive(root: string, id: string) {
       throw new Error(`投递清单无效 ${id}`)
     }
     requireId(manifest.job_key)
+    if (!['user', 'legacy'].includes(manifest.confirmation) || typeof manifest.recorded_at !== 'string' ||
+        typeof manifest.applied_at !== 'string') throw new Error(`投递元数据无效 ${id}`)
+    const seen = new Set<string>()
     for (const a of manifest.artifacts) {
       requireId(a.file)
-      if (!Object.hasOwn(filenames, a.kind) || !/^[a-f0-9]{64}$/.test(a.sha256)) throw new Error(`附件清单无效 ${id}`)
+      const states = a.kind === 'web_form' ? ['submitted', 'draft', 'unconfirmed', 'read_back']
+        : a.kind === 'resume' || a.kind === 'pdf' ? ['submitted', 'draft', 'unconfirmed'] : ['snapshot']
+      if (!Object.hasOwn(filenames, a.kind) || !/^[a-f0-9]{64}$/.test(a.sha256) || !states.includes(a.state) ||
+          seen.has(a.file) || a.file === 'manifest.yml' || a.file === 'outcome.md') throw new Error(`附件清单无效 ${id}`)
+      if (a.for_file) {
+        const kind = a.kind.startsWith('form_') ? 'web_form' : 'resume'
+        if (!manifest.artifacts.some(target => target.kind === kind && target.file === a.for_file)) {
+          throw new Error(`附件关联无效 ${id}`)
+        }
+      }
+      seen.add(a.file)
     }
   }
   const has = (kind: ArtifactKind) => manifest.artifacts.some(a => a.kind === kind && files.has(a.file))
@@ -61,11 +75,17 @@ export async function saveManifest(dir: string, manifest: ApplicationManifest) {
   await atomicWriteFile(join(dir, 'manifest.yml'), stringify(manifest, { lineWidth: 0 }))
 }
 
-export async function listArchives(root: string) {
+export async function listArchives(root: string, onError?: (id: string, error: unknown) => void) {
   const entries = await listEntries(await workspaceFile(root, careerPaths(root).applicationsDir))
   const dirs = entries.filter(e => e.isDirectory() && !e.name.startsWith('.'))
-  const archives = await Promise.all(dirs.map(e => readArchive(root, e.name)))
-  return archives.sort((a, b) =>
+  const archives = await Promise.all(dirs.map(async e => {
+    try { return await readArchive(root, e.name) }
+    catch (error) {
+      if (!onError) throw error
+      onError(e.name, error)
+    }
+  }))
+  return archives.filter(a => a !== undefined).sort((a, b) =>
     b.manifest.recorded_at.localeCompare(a.manifest.recorded_at) ||
     b.manifest.applied_at.localeCompare(a.manifest.applied_at) ||
     b.manifest.application_id.localeCompare(a.manifest.application_id))

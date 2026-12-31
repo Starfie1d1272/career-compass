@@ -1,10 +1,11 @@
-export type ArtifactKind = 'resume' | 'evidence' | 'pdf' | 'jd' | 'web_form' | 'receipt' | 'rules' | 'plan'
+export type ArtifactKind = 'resume' | 'evidence' | 'pdf' | 'jd' | 'web_form' | 'receipt' | 'rules' | 'plan' | 'form_evidence' | 'form_plan'
 export type ArtifactState = 'submitted' | 'draft' | 'unconfirmed' | 'read_back' | 'snapshot'
 
 export interface Artifact {
   kind: ArtifactKind
   file: string
   sha256: string
+  for_file?: string
   state: ArtifactState
   coverage?: 'partial' | 'complete' | 'unknown'
   recorded_at?: string
@@ -16,6 +17,7 @@ export interface ApplicationManifest {
   application_id: string
   recorded_at: string
   applied_at: string
+  title?: string
   confirmation: 'user' | 'legacy'
   channel?: string
   cities?: string[]
@@ -34,6 +36,7 @@ export interface ApplicationSummaryItem {
   readonly resume_rel_path: string
   readonly outcome_rel_path: string
   readonly latest_note: string
+  readonly title?: string
   readonly confirmation?: ApplicationManifest['confirmation']
   readonly artifacts?: Artifact[]
   readonly channel?: string
@@ -72,6 +75,7 @@ export function parseOutcomeSummary(
     latest_note: lines.at(-1)?.slice(2).trim() ?? '',
     ...(manifest && {
       confirmation: manifest.confirmation, artifacts: files,
+      ...(manifest.title && { title: manifest.title }),
       ...(manifest.channel && { channel: manifest.channel }), ...(manifest.cities && { cities: manifest.cities }),
     }),
   }

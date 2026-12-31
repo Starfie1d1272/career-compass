@@ -1,12 +1,13 @@
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import {
   atomicMoveDir, atomicWriteFile, ensureCareerWorkspace, exists, readOptional, requireId,
   withWorkspaceLock, workspaceFile,
 } from './io.ts'
 import { STAGE_RANK, type JobStage } from './job-types.ts'
 import { readJobs, writeJobsUnlocked } from './job-store.ts'
+import { parsePlan, planDigest } from './materials.ts'
 import { snapshotDescription } from './dossier.ts'
 import { deriveEvidencePath, sha256Hex } from './evidence.ts'
 import { archiveErrors, filenames, getLatestJobApplication, readArchive, saveManifest } from './archives.ts'
@@ -59,27 +60,42 @@ function addNote(outcome: string, text?: string) {
 
 async function collectArtifacts(root: string, input: RecordApplicationInput, first: boolean) {
   const key = input.job_key
-  const files: { kind: ArtifactKind; bytes: Buffer; state: ArtifactState; extension?: string }[] = []
+  const files: { kind: ArtifactKind; bytes: Buffer; state: ArtifactState; extension?: string; forKind?: 'resume' | 'web_form' }[] = []
   const read = async (path: string) => readFile(await workspaceFile(root, path))
-  const path = input.resume_path || `career/resumes/${key}.resume.yml`
-  if ((first || input.resume_path) && (input.resume_path || await exists(await workspaceFile(root, path)))) {
+  async function collectMaterial(path: string, kind: 'resume' | 'web_form', state: ArtifactState) {
     const bytes = await read(path)
-    files.push({ kind: 'resume', bytes, state: input.is_submitted_artifact ? 'submitted' : 'draft' })
-    const evidence = await readOptional(await workspaceFile(root, deriveEvidencePath(path)))
+    files.push({ kind, bytes, state })
+    const resume = kind === 'resume'
+    const digest = sha256Hex(bytes)
+    const stem = basename(path).replace(resume ? /\.resume\.ya?ml$/ : /\.md$/, '')
+    const mapping = resume ? deriveEvidencePath(path) : join(dirname(path), `${stem}.evidence.json`)
+    const evidence = await readOptional(await workspaceFile(root, mapping))
     if (evidence) {
       let matching = false
-      try { matching = JSON.parse(evidence).resume_sha256 === sha256Hex(bytes) } catch { /* leave out invalid evidence */ }
-      if (matching) files.push({ kind: 'evidence', bytes: Buffer.from(evidence), state: 'snapshot' })
+      try { matching = JSON.parse(evidence).resume_sha256 === digest } catch { /* unrelated or invalid */ }
+      if (matching) files.push({
+        kind: resume ? 'evidence' : 'form_evidence', bytes: Buffer.from(evidence), state: 'snapshot', forKind: kind,
+      })
     }
-    const stem = path.replace(/\.resume\.ya?ml$/, '').split(/[\\/]/).at(-1)!
-    const plan = await readOptional(await workspaceFile(root, `career/materials/${stem}.yml`))
-    if (plan) files.push({ kind: 'plan', bytes: Buffer.from(plan), state: 'snapshot' })
+    const raw = await readOptional(await workspaceFile(root, `career/${resume ? 'materials' : 'forms'}/${stem}.yml`))
+    if (raw) {
+      let plan
+      try { plan = parsePlan(raw) } catch { return }
+      if (plan.rendered?.output === digest && plan.rendered.source === planDigest(plan)) {
+        files.push({ kind: resume ? 'plan' : 'form_plan', bytes: Buffer.from(raw), state: 'snapshot', forKind: kind })
+      }
+    }
+  }
+  const path = input.resume_path || `career/resumes/${key}.resume.yml`
+  if (input.is_submitted_artifact && !input.resume_path) throw new Error('缺少实际提交件路径')
+  if ((first || input.resume_path) && (input.resume_path || await exists(await workspaceFile(root, path)))) {
+    await collectMaterial(path, 'resume', input.is_submitted_artifact ? 'submitted' : 'draft')
   }
   if (input.pdf_path) {
     files.push({ kind: 'pdf', bytes: await read(input.pdf_path), state: input.pdf_state ?? 'unconfirmed' })
   }
   if (input.web_form_path) {
-    files.push({ kind: 'web_form', bytes: await read(input.web_form_path), state: input.web_form_state ?? 'unconfirmed' })
+    await collectMaterial(input.web_form_path, 'web_form', input.web_form_state ?? 'unconfirmed')
   }
   if (input.receipt_path) {
     const extension = extname(input.receipt_path).toLowerCase()
@@ -108,10 +124,17 @@ export async function recordApplicationUnlocked(
   const now = new Date().toISOString()
   const manifest: ApplicationManifest = prior?.manifest ?? {
     version: 1, job_key: key, application_id: id, recorded_at: now, applied_at: input.applied_at?.trim() ?? '',
-    confirmation: 'user',
+    confirmation: 'user', title: `${job.company} · ${job.role}`,
     ...(input.channel && { channel: input.channel }), ...(input.cities && { cities: input.cities }),
     artifacts: [],
   }
+  const originalManifest = JSON.stringify(manifest)
+  if (input.channel && manifest.channel && input.channel !== manifest.channel) throw new Error('投递渠道冲突')
+  if (input.cities && manifest.cities && JSON.stringify(input.cities) !== JSON.stringify(manifest.cities)) {
+    throw new Error('投递城市冲突')
+  }
+  if (input.channel) manifest.channel = input.channel
+  if (input.cities) manifest.cities = input.cities
   if (input.applied_at && !manifest.applied_at) manifest.applied_at = input.applied_at.trim()
   if (input.applied_at && manifest.applied_at !== input.applied_at.trim()) throw new Error('投递日期冲突')
   const files = await collectArtifacts(root, input, !prior)
@@ -126,11 +149,17 @@ export async function recordApplicationUnlocked(
   let material: RecordApplicationResult['material_source'] = 'no_resume'
   const has = (kind: ArtifactKind) => manifest.artifacts.some(a => a.kind === kind)
   try {
-    for (const { kind, state, bytes, extension } of files) {
+    const names = new Map<ArtifactKind, string>()
+    for (const { kind, state, bytes, extension, forKind } of files) {
       const sha256 = sha256Hex(bytes)
       const coverage = kind === 'web_form' ? input.web_form_coverage ?? 'unknown' : undefined
-      if (manifest.artifacts.some(a =>
-        a.kind === kind && a.sha256 === sha256 && a.state === state && a.coverage === coverage)) continue
+      const parent = forKind && names.get(forKind)
+      const duplicate = manifest.artifacts.find(a => a.kind === kind && a.sha256 === sha256 &&
+        a.state === state && a.coverage === coverage && a.for_file === parent)
+      if (duplicate) {
+        names.set(kind, duplicate.file)
+        continue
+      }
       const name = extension ? `receipt${extension}` : filenames[kind]
       const ext = extname(name)
       const file = has(kind) ? `${name.slice(0, -ext.length)}-${manifest.artifacts.length + 1}-${sha256.slice(0, 12)}${ext}` : name
@@ -138,7 +167,11 @@ export async function recordApplicationUnlocked(
       if (await exists(target)) {
         if (sha256Hex(await readFile(target)) !== sha256) throw new Error(`附件已存在 ${file}`)
       } else await atomicWriteFile(target, bytes)
-      manifest.artifacts.push({ kind, file, state, sha256, recorded_at: now, ...(coverage && { coverage }) })
+      names.set(kind, file)
+      manifest.artifacts.push({
+        kind, file, state, sha256, recorded_at: now,
+        ...(coverage && { coverage }), ...(parent && { for_file: parent }),
+      })
       if (kind === 'pdf') pdfUpdated = true
     }
     const copies = manifest.artifacts.filter(a => ['resume', 'pdf'].includes(a.kind))
@@ -148,7 +181,7 @@ export async function recordApplicationUnlocked(
     const original = prior?.outcome ?? `# 投递记录 · ${id}\n\n## 跟进与反馈日志\n`
     const next = addNote(original, input.note)
     noteAppended = next !== original
-    await saveManifest(dest, manifest)
+    if (!prior || prior.legacy || JSON.stringify(manifest) !== originalManifest) await saveManifest(dest, manifest)
     if (!prior || noteAppended) await atomicWriteFile(join(dest, 'outcome.md'), next)
     if (!prior) await atomicMoveDir(dest, dir)
   } catch (error) {

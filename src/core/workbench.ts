@@ -17,7 +17,7 @@ export function resumeItems(data: Inventory) {
 }
 
 export async function workbench(root: string) {
-  const data = await inspectWorkspace(root)
+  const data = await inspectWorkspace(root, true)
   const { eligible, unresolved } = discovery(data, { task: 'discover_jobs' })
   const current = [...currentVersions(data.records).values()]
   const search = resolveKnowledge(data.records, { task: 'discover_jobs' })

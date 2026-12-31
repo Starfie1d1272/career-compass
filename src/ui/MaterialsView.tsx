@@ -5,7 +5,7 @@ import type { CareerUiAdapter } from './adapter.ts'
 import { TextDocument } from './KnowledgeView.tsx'
 import { ResumePreviewView } from './ResumePreviewView.tsx'
 
-const kinds = { jd: 'JD', pdf: 'PDF', resume: '简历', evidence: '证据', web_form: '网申', rules: '招聘规则', receipt: '回执', plan: '选材' }
+const kinds = { form_evidence: '网申证据', form_plan: '网申选材', jd: 'JD', pdf: 'PDF', resume: '简历', evidence: '证据', web_form: '网申', rules: '招聘规则', receipt: '回执', plan: '选材' }
 const states = { submitted: '实际提交', draft: '当时草稿', read_back: '页面回读', unconfirmed: '待核实', snapshot: '冻结' }
 const coverage = { complete: '全部字段', partial: '部分字段', unknown: '范围待核' }
 
@@ -20,27 +20,28 @@ export function HistoryView({ data, adapter, initial }: {
   }
   if (!app) return <div className="cc-empty">暂无投递</div>
   const base = `career/applications/${app.application_id}`
-  const form = app.artifacts?.find(a => a.kind === 'web_form')
+  const damaged = new Set(data.issues.filter(i => i.code === 'archive_drift').map(i => i.path))
+  const form = app.artifacts?.find(a => a.kind === 'web_form' && !damaged.has(`${base}/${a.file}`))
   return <section className="cc-split">
     <aside className="cc-scroll cc-index">
       {data.applications.map(a => <button key={a.application_id} aria-pressed={app.application_id === a.application_id}
         onClick={() => setSelected(a.application_id)}>
-        {position(a.job_key)}<small>{a.applied_at || '日期待核'} · {a.material_source}</small>
+        {a.title || position(a.job_key)}<small>{a.applied_at || '日期待核'} · {a.material_source}</small>
       </button>)}
     </aside>
     <div key={app.application_id} className="cc-scroll cc-content">
-      <h2>{position(app.job_key)}</h2>
+      <h2>{app.title || position(app.job_key)}</h2>
       <div className="cc-inline">
         <strong>{app.applied_at || '日期待核'}</strong>
         <span>{app.confirmation === 'user' ? '本人确认已投' : '历史投递'}</span>
-        <span>{app.artifacts?.some(a => a.kind === 'receipt') ? '有回执' : '回执待核'}</span>
+        <span>{app.artifacts?.some(a => a.kind === 'receipt' && !damaged.has(`${base}/${a.file}`)) ? '有回执' : '回执待核'}</span>
         {app.cities?.join('、')} {app.channel}
       </div>
       <small>{app.application_id}</small>
       <div className="cc-artifacts">
         {app.artifacts?.map(a => <button className="cc-line" key={a.file} onClick={() => adapter.openDocument(`${base}/${a.file}`)}>
           <strong>{kinds[a.kind]}</strong>
-          <small>{states[a.state]}{a.coverage && ` · ${coverage[a.coverage]}`}</small>
+          <small>{damaged.has(`${base}/${a.file}`) ? '附件已变' : states[a.state]}{a.coverage && ` · ${coverage[a.coverage]}`}</small>
           <span>{a.file} ↗</span>
         </button>)}
       </div>
@@ -111,7 +112,7 @@ function Resume({ data, adapter, material, trace }: {
   }, [adapter, material.path, material.updatedAt])
   if (error) return <div className="cc-empty">{error}</div>
   return <ResumePreviewView adapter={adapter} resumeRelPath={material.path} rawBytes={bytes}
-    impacts={data.impacts} trace={trace} />
+    impacts={data.impacts} trace={trace} mapping={material.mapping ?? null} />
 }
 
 export function MaterialsView({ data, adapter, selected, setSelected, trace }: {
