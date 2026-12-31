@@ -132,7 +132,7 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
         method: 'tools/call',
         params: {
           name: 'career_upsert_job',
-          arguments: { company: '安克创新', batch: '2027校招', role: 'AI软件产品经理', location: '深圳' },
+          arguments: { company: '星海工具', batch: '2027校招', role: 'AI软件产品经理', location: '深圳' },
         },
       },
       root,
@@ -146,6 +146,7 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
     const archivedDir = join(root, 'career', 'applications', `20261220-${jobKey}`)
     await mkdir(archivedDir, { recursive: true })
     const archivedResumePath = join(archivedDir, 'resume.yml')
+    await writeFile(join(archivedDir, 'outcome.md'), `- job_key: ${jobKey}\n`)
 
     await writeFile(jobResumePath, 'schema:\n  version: "1.0"\ndocument:\n  title: 被覆盖标题\n', 'utf8')
     await writeFile(titleResumePath, 'schema:\n  version: "1.0"\ndocument:\n  title: 通用技术产品经理\n', 'utf8')
@@ -173,10 +174,10 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
         `career/applications/20261220-${jobKey}/resume.yml`,
       ])
       expect(data.resumeItems[0].label).toBe('通用技术产品经理')
-      expect(data.resumeItems[1].label).toBe('安克创新 · AI软件产品经理')
+      expect(data.resumeItems[1].label).toBe('星海工具 · AI软件产品经理')
       expect(data.resumeItems[1].sublabel).toBe('2027校招 · 深圳')
       expect(data.resumeItems[2].label).toBe('plain-fallback')
-      expect(data.resumeItems[3].label).toBe('安克创新 · AI软件产品经理')
+      expect(data.resumeItems[3].label).toBe('星海工具 · AI软件产品经理')
       expect(data.resumeItems[3].sublabel).toBe(`20261220-${jobKey}`)
     } finally {
       await handle.close()

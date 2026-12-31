@@ -138,7 +138,6 @@ export function apply(ctx: ClientContext): void {
             id: 'career-jobs',
             order: 40,
             title: () => '岗位看板',
-            description: () => '查看校招岗位清单、跟进状态与简历入口',
           },
         ],
       }),

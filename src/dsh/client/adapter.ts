@@ -1,4 +1,4 @@
-import { parseOutcomeSummary, type ApplicationSummaryItem } from '../../core/application-types.ts'
+import type { ApplicationSummaryItem } from '../../core/application-types.ts'
 import type { JobStage } from '../../core/job-types.ts'
 import type { CareerUiAdapter } from '../../ui/adapter.ts'
 import type { ClientContext, SessionId } from '../types.ts'
@@ -81,32 +81,18 @@ export function createDshCareerAdapter(ctx: ClientContext, sessionId: SessionId)
         }
       })
     },
+    review(fingerprint, verdict, reason) {
+      return executeCommand(`/career review ${fingerprint} ${verdict} ${reason}`)
+    },
+    async loadWorkspace() {
+      const result = await executeCommand('/career workspace')
+      if (!result.ok || !result.message) throw new Error(result.message || '读取失败')
+      return JSON.parse(result.message)
+    },
     async listApplications(jobKey) {
-      if (!ctx.remote.workspaceFiles.list) return []
-      const listing = await ctx.remote.workspaceFiles.list(sessionId, 'career/applications')
-      if (!listing.ok) return []
-      const dirs = listing.value.entries.filter(
-        (e) => e.type === 'directory' && !e.name.startsWith('.tmp-'),
-      )
-      const items: ApplicationSummaryItem[] = []
-      for (const dir of dirs) {
-        const outcomeText = await readText(`career/applications/${dir.name}/outcome.md`)
-        if (!outcomeText || !outcomeText.includes(`- job_key: ${jobKey}`)) continue
-        const childList = await ctx.remote.workspaceFiles.list(
-          sessionId,
-          `career/applications/${dir.name}`,
-        )
-        const names = new Set(childList.ok ? childList.value.entries.map((e) => e.name) : [])
-        items.push(
-          parseOutcomeSummary(dir.name, outcomeText, {
-            has_resume: names.has('resume.yml'),
-            has_evidence: names.has('evidence.json'),
-            has_pdf: names.has('resume.pdf'),
-          }),
-        )
-      }
-      items.sort((a, b) => b.application_id.localeCompare(a.application_id))
-      return items
+      const result = await executeCommand(`/career applications ${jobKey}`)
+      if (!result.ok || !result.message) throw new Error(result.message || '读取失败')
+      return JSON.parse(result.message) as ApplicationSummaryItem[]
     },
     openDocument(relPath) {
       ctx.sidebarRight.openResource(`dsh-resource://file/session/${sessionId}/${relPath}`)
@@ -127,7 +113,7 @@ export function createDshCareerAdapter(ctx: ClientContext, sessionId: SessionId)
         return {
           ok: false,
           mode: 'sent',
-          message: '当前宿主未提供会话发送接口，请将指令粘贴到对话中。',
+          message: '会话不可用',
           prompt,
         }
       }
@@ -149,7 +135,7 @@ export function createDshCareerAdapter(ctx: ClientContext, sessionId: SessionId)
       return {
         ok: true,
         mode: 'sent',
-        message: '已交给当前对话处理。',
+        message: '已发送',
         prompt,
       }
     },

@@ -1,3 +1,4 @@
+import type { WorkbenchData } from '../core/workbench.ts'
 import type { ApplicationSummaryItem } from '../core/applications.ts'
 import type { JobStage } from '../core/job-types.ts'
 
@@ -25,6 +26,9 @@ export interface AgentTriggerResult {
  */
 export interface CareerUiAdapter {
   readonly mode: 'dsh' | 'web'
+
+  readonly review?: (fingerprint: string, verdict: 'accurate' | 'rewrite', reason: string) => Promise<UiActionResult>
+  readonly loadWorkspace?: () => Promise<WorkbenchData>
 
   // 1. File read / watch
   readonly readBytes: (relPath: string, signal?: AbortSignal) => Promise<Uint8Array | null>

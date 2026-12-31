@@ -1,526 +1,179 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { parseCsvObjects } from '../core/csv.ts'
+import { JD_LABELS, dossierSummary, locationOptions } from '../core/dossier.ts'
 import { jobFromCsvRow, type JobRecord, type JobStage } from '../core/job-types.ts'
-import type { ApplicationSummaryItem } from '../core/applications.ts'
+import type { ApplicationSummaryItem } from '../core/application-types.ts'
+import type { WorkbenchData } from '../core/workbench.ts'
 import type { AgentTriggerRequest, CareerUiAdapter } from './adapter.ts'
-import {
-  AVAILABILITY_LABELS,
-  decorateAndSortJobs,
-  getLocalTodayIso,
-  parseDossierSummary,
-  STAGE_LABELS,
-  type JobSortMode,
-} from './board-logic.ts'
+import { AVAILABILITY_LABELS, decorateAndSortJobs, STAGE_LABELS, type JobSortMode } from './board-logic.ts'
 
 export interface JobsBoardProps {
-  readonly adapter: CareerUiAdapter
+  adapter: CareerUiAdapter
+  data?: WorkbenchData
+  initialJob?: string
+  refresh?: () => Promise<void>
 }
 
-export function JobsBoard({ adapter }: JobsBoardProps): ReactNode {
-  const [jobs, setJobs] = useState<JobRecord[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [expandedKey, setExpandedKey] = useState<string | null>(null)
-  const [dossierCache, setDossierCache] = useState<Record<string, string>>({})
-  const [latestAppCache, setLatestAppCache] = useState<Record<string, ApplicationSummaryItem | null>>({})
-  const [onlyFollowed, setOnlyFollowed] = useState(false)
+export function JobsBoard({ adapter, data, initialJob, refresh }: JobsBoardProps) {
+  const [standalone, setStandalone] = useState<JobRecord[]>([])
+  const [error, setError] = useState('')
+  const [expanded, setExpanded] = useState(initialJob ?? '')
+  const [details, setDetails] = useState<{
+    key: string; summary: ReturnType<typeof dossierSummary>; latest?: ApplicationSummaryItem
+  }>()
+  const [revision, setRevision] = useState(0)
+  const [followed, setFollowed] = useState(false)
   const [hideClosed, setHideClosed] = useState(false)
-  const [sortMode, setSortMode] = useState<JobSortMode>('priority')
-  const [stageFilter, setStageFilter] = useState<'all' | JobStage>('all')
-  const [pendingKeys, setPendingKeys] = useState<Record<string, boolean>>({})
-  const [statusNotice, setStatusNotice] = useState<string | null>(null)
-  const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null)
-  const expandedKeyRef = useRef<string | null>(null)
-  const loadSeqRef = useRef(0)
+  const [inScope, setInScope] = useState(false)
+  const [sort, setSort] = useState<JobSortMode>('priority')
+  const [stage, setStage] = useState<'all' | JobStage>('all')
+  const [filter, setFilter] = useState('')
+  const [busy, setBusy] = useState('')
+  const [notice, setNotice] = useState('')
+  const [prompt, setPrompt] = useState('')
+  const request = useRef(0)
+  const jobs = data?.jobs ?? standalone
 
-  const jobsCsvPath = 'career/jobs/jobs.csv'
-
-  const loadJobs = useCallback(async () => {
-    const seq = ++loadSeqRef.current
-    setError(null)
-    try {
-      const text = await adapter.readText(jobsCsvPath)
-      if (seq !== loadSeqRef.current) return
-      if (!text) {
-        setJobs([])
-      } else {
-        const parsed = parseCsvObjects(text)
-          .map(jobFromCsvRow)
-          .filter((j) => j.job_key.length > 0)
-        setJobs(parsed)
-      }
-
-      const currentExpanded = expandedKeyRef.current
-      if (currentExpanded) {
-        const [dossierText, apps] = await Promise.all([
-          adapter.readText(`career/jobs/dossiers/${currentExpanded}.md`),
-          adapter.listApplications(currentExpanded),
-        ])
-        if (seq !== loadSeqRef.current) return
-        setDossierCache({ [currentExpanded]: dossierText ?? '暂无原文档案。' })
-        setLatestAppCache({ [currentExpanded]: apps[0] ?? null })
-      } else {
-        setDossierCache({})
-        setLatestAppCache({})
-      }
-    } catch (err) {
-      if (seq !== loadSeqRef.current) return
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      if (seq === loadSeqRef.current) {
-        setLoading(false)
-      }
-    }
-  }, [adapter])
+  const reload = useCallback(async () => {
+    if (refresh) return refresh()
+    const seq = ++request.current
+    const raw = await adapter.readText('career/jobs/jobs.csv')
+    if (seq !== request.current) return
+    setStandalone(parseCsvObjects(raw ?? '').map(jobFromCsvRow).filter(j => j.job_key))
+    setRevision(n => n + 1)
+  }, [adapter, refresh])
 
   useEffect(() => {
-    void loadJobs()
-    return adapter.watchPath(jobsCsvPath, () => {
-      void loadJobs()
-    })
-  }, [adapter, loadJobs])
+    if (data) return
+    const fetch = () => { void reload().catch(e => setError(String(e))) }
+    fetch()
+    return adapter.watchPath('career/jobs/jobs.csv', fetch)
+  }, [adapter, reload, data])
 
-  const triggerAgentAction = useCallback(
-    async (req: AgentTriggerRequest, pendingId: string) => {
-      setPendingKeys((prev) => ({ ...prev, [pendingId]: true }))
-      setStatusNotice(null)
-      setCopiedPrompt(null)
-      try {
-        const res = await adapter.triggerAgent(req)
-        setStatusNotice(res.message)
-        if (res.mode === 'copied') {
-          setCopiedPrompt(res.prompt)
-        }
-      } catch (err) {
-        setStatusNotice(`操作失败：${err instanceof Error ? err.message : String(err)}`)
-      } finally {
-        setPendingKeys((prev) => {
-          const next = { ...prev }
-          delete next[pendingId]
-          return next
-        })
+  useEffect(() => {
+    if (!expanded) return
+    let live = true
+    const applications = data ? data.applications.filter(a => a.job_key === expanded) : adapter.listApplications(expanded)
+    void Promise.all([adapter.readText(`career/jobs/dossiers/${expanded}.md`), applications])
+      .then(([md, apps]) => {
+        if (live) setDetails({ key: expanded, summary: dossierSummary(md ?? ''), latest: apps[0] })
+      }).catch(e => { if (live) setError(String(e)) })
+    return () => { live = false }
+  }, [adapter, expanded, data, revision])
+
+  async function run(id: string, action: () => Promise<{ ok: boolean; message?: string; prompt?: string }>, reloadAfter = false) {
+    setBusy(id)
+    setPrompt('')
+    setNotice('')
+    setError('')
+    try {
+      const result = await action()
+      if (!result.ok) setError(result.message || '操作失败')
+      else if (reloadAfter) await reload()
+      else {
+        setNotice(result.message || '')
+        setPrompt(result.prompt ?? '')
       }
-    },
-    [adapter],
-  )
-
-  const runMutation = useCallback(
-    async (fn: () => Promise<{ ok: boolean; message?: string }>) => {
-      setStatusNotice(null)
-      const res = await fn()
-      if (!res.ok) {
-        setStatusNotice(res.message ?? '操作失败')
-        return false
-      }
-      await loadJobs()
-      return true
-    },
-    [loadJobs],
-  )
-
-  const toggleExpand = useCallback(
-    async (jobKey: string) => {
-      if (expandedKey === jobKey) {
-        expandedKeyRef.current = null
-        setExpandedKey(null)
-        return
-      }
-      expandedKeyRef.current = jobKey
-      setExpandedKey(jobKey)
-      const needDossier = !(jobKey in dossierCache)
-      const needApps = !(jobKey in latestAppCache)
-      if (!needDossier && !needApps) return
-      const [dossierText, apps] = await Promise.all([
-        needDossier ? adapter.readText(`career/jobs/dossiers/${jobKey}.md`) : Promise.resolve(undefined),
-        needApps ? adapter.listApplications(jobKey) : Promise.resolve(undefined),
-      ])
-      if (needDossier) {
-        setDossierCache((prev) => ({
-          ...prev,
-          [jobKey]: dossierText ?? '暂无原文档案。',
-        }))
-      }
-      if (needApps && apps) {
-        setLatestAppCache((prev) => ({
-          ...prev,
-          [jobKey]: apps[0] ?? null,
-        }))
-      }
-    },
-    [adapter, dossierCache, expandedKey, latestAppCache],
-  )
-
-  const today = useMemo(() => getLocalTodayIso(), [])
-  const decorated = useMemo(() => {
-    const sorted = decorateAndSortJobs(jobs, today, sortMode)
-    return sorted.filter((row) => {
-      if (onlyFollowed && !row.job.followed) return false
-      if (hideClosed && row.job.availability === 'closed') return false
-      if (stageFilter !== 'all' && row.job.stage !== stageFilter) return false
-      return true
-    })
-  }, [jobs, onlyFollowed, hideClosed, sortMode, stageFilter, today])
-
-  const followedCount = useMemo(() => jobs.filter((j) => j.followed).length, [jobs])
-  const closedCount = useMemo(() => jobs.filter((j) => j.availability === 'closed').length, [jobs])
-
-  if (loading) {
-    return <div className="dsh-career-root dsh-career-muted">正在加载本地岗位看板…</div>
+    } catch (e) { setError(String(e)) } finally { setBusy('') }
   }
 
-  if (jobs.length === 0) {
-    return (
-      <div className="dsh-career-root dsh-career-empty" data-testid="career-empty-state">
-        <div className="dsh-career-empty-title">还没有岗位记录</div>
-        <div className="dsh-career-empty-sub">直接从一段经历或一份 JD 开始，无需预填表格。</div>
-        <div className="dsh-career-empty-actions">
-          <button
-            type="button"
-            className="dsh-career-btn dsh-career-btn-primary"
-            disabled={Boolean(pendingKeys.__empty_onboarding__)}
-            onClick={() =>
-              void triggerAgentAction(
-                {
-                  kind: 'onboarding',
-                  prompt: '帮我梳理个人经历并探索合适的真实校招/实习方向。',
-                },
-                '__empty_onboarding__',
-              )
-            }
-          >
-            聊经历找方向
-          </button>
-          <button
-            type="button"
-            className="dsh-career-btn"
-            disabled={Boolean(pendingKeys.__empty_jd__)}
-            onClick={() =>
-              void triggerAgentAction(
-                {
-                  kind: 'jd_tailor',
-                  prompt: '我有一份目标 JD，请帮我对照已有经历并定制简历。',
-                },
-                '__empty_jd__',
-              )
-            }
-          >
-            粘贴 JD 改简历
-          </button>
-        </div>
-        {statusNotice && <div className="dsh-career-notice">{statusNotice}</div>}
-        {copiedPrompt && (
-          <div className="dsh-career-copied-box">
-            <code>{copiedPrompt}</code>
-          </div>
-        )}
-      </div>
-    )
+  function ask(kind: AgentTriggerRequest['kind'], text: string, jobKey?: string) {
+    void run(jobKey ?? kind, () => adapter.triggerAgent({ kind, prompt: text, jobKey }))
   }
 
-  return (
-    <div className="dsh-career-root" data-testid="career-jobs-board">
-      <div className="dsh-career-toolbar">
-        <div className="dsh-career-toolbar-left">
-          <span className="dsh-career-title">岗位看板</span>
-          <span className="dsh-career-badge-count">
-            {decorated.length}/{jobs.length}
-          </span>
-          <button
-            type="button"
-            className={`dsh-career-chip ${onlyFollowed ? 'is-active' : ''}`}
-            onClick={() => setOnlyFollowed((v) => !v)}
-          >
-            关注 ({followedCount})
-          </button>
-          <button
-            type="button"
-            data-testid="toggle-hide-closed"
-            aria-pressed={hideClosed}
-            className={`dsh-career-chip ${hideClosed ? 'is-active' : ''}`}
-            onClick={() => setHideClosed((v) => !v)}
-          >
-            {closedCount > 0 ? `隐藏已关闭 (${closedCount})` : '隐藏已关闭'}
-          </button>
-          <select
-            aria-label="排序方式"
-            data-testid="jobs-sort-select"
-            className="dsh-career-select"
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as JobSortMode)}
-          >
-            <option value="priority">默认优先级</option>
-            <option value="verified_at">最近核验</option>
-          </select>
-          <select
-            aria-label="按阶段筛选"
-            className="dsh-career-select"
-            value={stageFilter}
-            onChange={(e) => setStageFilter(e.target.value as 'all' | JobStage)}
-          >
-            <option value="all">全部阶段</option>
-            {(Object.keys(STAGE_LABELS) as JobStage[]).map((stage) => (
-              <option key={stage} value={stage}>
-                {STAGE_LABELS[stage]}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="dsh-career-toolbar-right">
-          {followedCount > 0 && (
-            <button
-              type="button"
-              className="dsh-career-btn"
-              disabled={Boolean(pendingKeys.__recheck_followed__)}
-              onClick={() =>
-                void triggerAgentAction(
-                  {
-                    kind: 'recheck_followed',
-                    prompt: `请批量复查我关注的 ${followedCount} 个岗位（仅汇总变化和未核实项，失败保留上次核验日，不把失败标为关闭）。`,
-                  },
-                  '__recheck_followed__',
-                )
-              }
-            >
-              {pendingKeys.__recheck_followed__ ? '发送中…' : '复查关注岗位'}
-            </button>
-          )}
-          <button type="button" className="dsh-career-btn" onClick={() => void loadJobs()}>
-            刷新
-          </button>
-        </div>
-      </div>
+  const rows = useMemo(() => {
+    const query = filter.trim().toLowerCase()
+    return decorateAndSortJobs(jobs, undefined, sort).filter(({ job }) => {
+      if (followed && !job.followed || hideClosed && job.availability === 'closed') return false
+      if (stage !== 'all' && job.stage !== stage) return false
+      if (inScope && !data?.eligible.includes(job.job_key)) return false
+      const options = locationOptions(job.location)
+      const cities = (job.cities ?? options.cities).filter(c => ![...options.excluded_cities, ...(job.excluded_cities ?? [])].includes(c))
+      return !query || [job.company, job.role, job.job_key, job.batch, ...cities].join(' ').toLowerCase().includes(query)
+    })
+  }, [jobs, filter, followed, hideClosed, inScope, stage, sort, data])
 
-      {error && <div className="dsh-career-error">{error}</div>}
-      {statusNotice && (
-        <div className="dsh-career-notice">
-          <span>{statusNotice}</span>
-          {copiedPrompt && (
-            <button
-              type="button"
-              className="dsh-career-link"
-              style={{ marginLeft: 8 }}
-              onClick={() => {
-                setStatusNotice(null)
-                setCopiedPrompt(null)
-              }}
-            >
-              关闭
-            </button>
-          )}
-          {copiedPrompt && <div className="dsh-career-copied-box"><code>{copiedPrompt}</code></div>}
-        </div>
-      )}
+  const feedback = <>
+    {error && <div role="alert" className="cc-warn">{error}</div>}
+    {notice && <button className="cc-notice" onClick={() => { setNotice(''); setPrompt('') }}>{notice} ×</button>}
+    {prompt && <textarea readOnly aria-label="指令" value={prompt} onFocus={e => e.currentTarget.select()} />}
+  </>
+  if (jobs.length === 0) return <div className="cc-empty" data-testid="career-empty-state">
+    <button className="cc-action" onClick={() => ask('onboarding', '帮我梳理经历并探索适合的真实岗位。')}>聊经历找方向</button>
+    <button className="cc-action" onClick={() => ask('jd_tailor', '我有一份目标 JD，请帮我对照经历并定制简历。')}>粘贴 JD 改简历</button>
+    {feedback}
+  </div>
 
-      <div className="dsh-career-list">
-        {decorated.map(({ job, badgeLabel, primaryAction }) => {
-          const isExpanded = expandedKey === job.job_key
-          const actionPendingId = `${job.job_key}:${primaryAction.kind}`
-          const isPending = Boolean(pendingKeys[actionPendingId])
-          const dossierRaw = dossierCache[job.job_key]
-          const dossierSummary = dossierRaw ? parseDossierSummary(dossierRaw) : null
-          const latestApp = latestAppCache[job.job_key]
-
-          return (
-            <div key={job.job_key} className="dsh-career-row" data-job-key={job.job_key}>
-              <div className="dsh-career-row-main">
-                <button
-                  type="button"
-                  aria-label={job.followed ? '取消关注' : '关注岗位'}
-                  className={`dsh-career-star ${job.followed ? 'is-followed' : ''}`}
-                  onClick={() => void runMutation(() => adapter.toggleFollow(job.job_key))}
-                >
-                  {job.followed ? '★' : '☆'}
-                </button>
-
-                <button
-                  type="button"
-                  className="dsh-career-row-summary"
-                  onClick={() => void toggleExpand(job.job_key)}
-                >
-                  <div className="dsh-career-row-title">
-                    <strong>{job.company}</strong>
-                    <span className="dsh-career-sep">·</span>
-                    <span>{job.role}</span>
-                    {job.location && <span className="dsh-career-meta">{job.location}</span>}
-                    {job.availability === 'closed' && (
-                      <span className="dsh-career-badge-closed">已关闭</span>
-                    )}
-                    {badgeLabel && <span className="dsh-career-reminder">{badgeLabel}</span>}
-                  </div>
-                  <div className="dsh-career-row-sub">
-                    <span className="dsh-career-stage">{STAGE_LABELS[job.stage]}</span>
-                    {job.deadline && <span className="dsh-career-meta">截止 {job.deadline}</span>}
-                    {job.assessment && <span className="dsh-career-assessment">{job.assessment}</span>}
-                  </div>
-                </button>
-
-                <div className="dsh-career-row-action">
-                  {primaryAction.kind === 'mark_applied' ? (
-                    <button
-                      type="button"
-                      className="dsh-career-btn dsh-career-btn-primary"
-                      onClick={() => void runMutation(() => adapter.markApplied(job.job_key))}
-                    >
-                      {primaryAction.label}
-                    </button>
-                  ) : primaryAction.kind === 'tailor_resume' ? (
-                    <button
-                      type="button"
-                      className="dsh-career-btn dsh-career-btn-primary"
-                      disabled={isPending}
-                      onClick={() =>
-                        void triggerAgentAction(
-                          {
-                            kind: 'tailor_resume',
-                            jobKey: job.job_key,
-                            prompt: `请为岗位 ${job.job_key}（${job.company} · ${job.role}）定制简历，调用 career_validate_resume 并打开预览。`,
-                          },
-                          actionPendingId,
-                        )
-                      }
-                    >
-                      {isPending ? '发送中…' : primaryAction.label}
-                    </button>
-                  ) : primaryAction.kind === 'mock_interview' ? (
-                    <button
-                      type="button"
-                      className="dsh-career-btn"
-                      disabled={isPending}
-                      onClick={() =>
-                        void triggerAgentAction(
-                          {
-                            kind: 'mock_interview',
-                            jobKey: job.job_key,
-                            prompt: `请帮我准备岗位 ${job.job_key}（${job.company} · ${job.role}）的模拟面试，优先使用最近一次申请材料并追问证据薄弱处。`,
-                          },
-                          actionPendingId,
-                        )
-                      }
-                    >
-                      {isPending ? '发送中…' : primaryAction.label}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="dsh-career-btn"
-                      onClick={() => void toggleExpand(job.job_key)}
-                    >
-                      {isExpanded ? '收起' : primaryAction.label}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {isExpanded && (
-                <div className="dsh-career-row-detail" data-testid={`job-detail-${job.job_key}`}>
-                  <div className="dsh-career-detail-controls">
-                    <label>
-                      进度：
-                      <select
-                        className="dsh-career-select"
-                        value={job.stage}
-                        onChange={(e) =>
-                          void runMutation(() =>
-                            adapter.updateStage(job.job_key, e.target.value as JobStage),
-                          )
-                        }
-                      >
-                        {(Object.keys(STAGE_LABELS) as JobStage[]).map((stage) => (
-                          <option key={stage} value={stage}>
-                            {STAGE_LABELS[stage]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <button
-                      type="button"
-                      className="dsh-career-btn"
-                      onClick={() => adapter.openDocument(`career/resumes/${job.job_key}.resume.yml`)}
-                    >
-                      打开简历预览
-                    </button>
-                    <button
-                      type="button"
-                      className="dsh-career-btn"
-                      onClick={() => adapter.openDocument(`career/jobs/dossiers/${job.job_key}.md`)}
-                    >
-                      打开完整档案
-                    </button>
-                    {job.source_url && (
-                      <a
-                        className="dsh-career-link"
-                        href={job.source_url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        查看原链接
-                      </a>
-                    )}
-                  </div>
-
-                  <div className="dsh-career-detail-grid">
-                    <div className="dsh-career-detail-card">
-                      <div className="dsh-career-detail-label">判断结论</div>
-                      <div>{job.assessment || '待补充'}</div>
-                    </div>
-                    <div className="dsh-career-detail-card">
-                      <div className="dsh-career-detail-label">状态与核验时间</div>
-                      <div>
-                        {AVAILABILITY_LABELS[job.availability]} · 上次核验 {job.verified_at || '未核实'}
-                      </div>
-                      {job.next_action && (
-                        <div className="dsh-career-meta" style={{ marginTop: 2 }}>
-                          下一步：{job.next_action}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {dossierSummary && (
-                    <div className="dsh-career-detail-card">
-                      <div className="dsh-career-detail-label">原文摘要</div>
-                      <div>{dossierSummary.jdExcerpt}</div>
-                      {(dossierSummary.department || dossierSummary.channel || dossierSummary.channelSource) && (
-                        <div className="dsh-career-meta" style={{ marginTop: 4 }}>
-                          {dossierSummary.department && <span>部门：{dossierSummary.department} · </span>}
-                          {dossierSummary.channel && <span>渠道：{dossierSummary.channel} · </span>}
-                          {dossierSummary.channelSource && <span>出处：{dossierSummary.channelSource}</span>}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {latestApp && (
-                    <div className="dsh-career-detail-card" data-testid={`latest-app-${job.job_key}`}>
-                      <div className="dsh-career-detail-label">最近一次历史申请</div>
-                      <div className="dsh-career-app-row">
-                        <div>
-                          <code>{latestApp.application_id}</code>
-                          <span className="dsh-career-meta" style={{ marginLeft: 8 }}>
-                            投递日：{latestApp.applied_at || '未指定'} · {latestApp.material_source}
-                          </span>
-                          {latestApp.latest_note && (
-                            <div className="dsh-career-meta">{latestApp.latest_note}</div>
-                          )}
-                        </div>
-                        {latestApp.has_resume && (
-                          <button
-                            type="button"
-                            className="dsh-career-btn"
-                            onClick={() => adapter.openDocument(latestApp.resume_rel_path)}
-                          >
-                            查看归档简历
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
+  return <div className="cc-board" data-testid="career-jobs-board">
+    <div className="cc-bar">
+      <input type="search" aria-label="搜索岗位" placeholder="岗位、公司、城市" value={filter} onChange={e => setFilter(e.target.value)} />
+      <select aria-label="按阶段筛选" value={stage} onChange={e => setStage(e.target.value as JobStage | 'all')}>
+        <option value="all">全部阶段</option>
+        {Object.entries(STAGE_LABELS).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      </select>
+      <select aria-label="排序方式" data-testid="jobs-sort-select" value={sort} onChange={e => setSort(e.target.value as JobSortMode)}>
+        <option value="priority">优先级</option><option value="verified_at">最近核验</option>
+      </select>
+      <button aria-pressed={followed} onClick={() => setFollowed(!followed)}>已关注</button>
+      <button data-testid="toggle-hide-closed" aria-pressed={hideClosed} onClick={() => setHideClosed(!hideClosed)}>隐藏已关闭</button>
+      {data && <button aria-pressed={inScope} onClick={() => setInScope(!inScope)}>当前候选</button>}
+      <span className="cc-count">{rows.length} / {jobs.length}</span>
+      {jobs.some(j => j.followed) && <button disabled={!!busy} onClick={() => ask('recheck_followed',
+        '复查我关注的岗位，汇总变化和未核实项。保留上次成功核验日。')}>复查关注岗位</button>}
+      {!data && <button onClick={() => void reload()}>刷新</button>}
     </div>
-  )
+    {feedback}
+    <div className="cc-scroll cc-job-list">
+      {rows.map(({ job, badgeLabel, primaryAction }) => {
+        const key = job.job_key
+        const isOpen = expanded === key
+        const toggle = () => setExpanded(isOpen ? '' : key)
+        const detail = isOpen && details?.key === key ? details : null
+        const latest = detail?.latest
+        const action = () => {
+          if (primaryAction.kind === 'view_progress') return toggle()
+          if (primaryAction.kind === 'mark_applied') return void run(key, () => adapter.markApplied(key), true)
+          if (primaryAction.kind === 'tailor_resume') return ask('tailor_resume',
+            `用 career_context 读取岗位 ${key}，定制简历，核对证据后打开预览。`, key)
+          ask('mock_interview', `准备 ${key} 模拟面试，先读取最近一次投递的 career_context。`, key)
+        }
+        return <div key={key} className="dsh-career-row" data-job-key={key}>
+          <div className="cc-job-row">
+            <button className="cc-star" aria-label={job.followed ? '取消关注' : '关注岗位'} aria-pressed={job.followed}
+              onClick={() => void run(key, () => adapter.toggleFollow(key), true)} disabled={!!busy}>{job.followed ? '★' : '☆'}</button>
+            <button className="cc-job-summary" onClick={toggle} aria-expanded={isOpen}>
+              <strong>{job.company}</strong>
+              <span>{job.role}<small>{job.location}</small></span>
+              <span className="cc-stage">{STAGE_LABELS[job.stage]}</span>
+              <span className="cc-job-date">{job.availability === 'closed' ? '已关闭' : badgeLabel || job.deadline || job.verified_at}</span>
+            </button>
+            <button className="cc-action" disabled={!!busy} onClick={action}>{primaryAction.label}</button>
+          </div>
+          {isOpen && <div className="cc-job-detail" data-testid={`job-detail-${key}`}>
+            <div className="cc-bar">
+              <select aria-label="进度" value={job.stage} disabled={!!busy} onChange={e => {
+                const value = e.target.value as JobStage
+                void run(key, () => adapter.updateStage(key, value), true)
+              }}>{Object.entries(STAGE_LABELS).map(([name, label]) => <option key={name} value={name}>{label}</option>)}</select>
+              <button onClick={() => adapter.openDocument(`career/jobs/dossiers/${key}.md`)}>岗位档案</button>
+              {data?.materials.filter(m => m.job === key && !m.application).map(m =>
+                <button key={m.path} onClick={() => adapter.openDocument(m.path)}>{m.kind === 'form' ? '网申' : '简历'} · {m.id}</button>)}
+              {/^https?:\/\//i.test(job.source_url) && <a href={job.source_url} target="_blank" rel="noreferrer">招聘页 ↗</a>}
+              <small>{[job.batch, detail?.summary.department, detail?.summary.channel, AVAILABILITY_LABELS[job.availability],
+                job.verified_at && `核验 ${job.verified_at}`, job.deadline && `截止 ${job.deadline}`].filter(Boolean).join(' · ')}</small>
+            </div>
+            {detail?.summary.jdExcerpt && <p><strong>{JD_LABELS[detail.summary.jdKind]}</strong>　{detail.summary.jdExcerpt}</p>}
+            {job.assessment && <p>{job.assessment}</p>}
+            {job.next_action && <p>{job.next_action}</p>}
+            {latest && <div data-testid={`latest-app-${key}`}>
+              <button onClick={() => adapter.openDocument(latest.outcome_rel_path)}>{latest.applied_at || '日期待核'} · {latest.application_id}</button>
+              {latest.has_resume && <button onClick={() => adapter.openDocument(latest.resume_rel_path)}>归档简历</button>}
+              {latest.latest_note && <p>{latest.latest_note}</p>}
+            </div>}
+          </div>}
+        </div>
+      })}
+      {!rows.length && <div className="cc-empty">无匹配</div>}
+    </div>
+  </div>
 }
