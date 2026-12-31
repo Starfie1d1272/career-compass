@@ -138,33 +138,6 @@ export function decorateAndSortJobs(
   })
 }
 
-export interface DossierSummary {
-  readonly department: string
-  readonly channel: string
-  readonly channelSource: string
-  readonly jdExcerpt: string
-}
-
-export function parseDossierSummary(markdown: string): DossierSummary {
-  const field = (label: string) => {
-    const m = markdown.match(new RegExp(`^- ${label}:\\s*(.+)$`, 'm'))
-    return m ? m[1].trim() : ''
-  }
-
-  let jdExcerpt = ''
-  const jdMatch = markdown.match(/## JD 原文\r?\n([\s\S]*?)(?:\r?\n## |\s*$)/)
-  if (jdMatch) {
-    const cleaned = jdMatch[1]
-      .replace(/^>.*$/gm, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-    jdExcerpt = cleaned.length > 180 ? `${cleaned.slice(0, 180)}…` : cleaned
-  }
-
-  return {
-    department: field('部门/团队'),
-    channel: field('投递渠道'),
-    channelSource: field('渠道出处'),
-    jdExcerpt: jdExcerpt || '暂无原文摘要。',
-  }
-}
+import { dossierSummary } from '../core/dossier.ts'
+export type DossierSummary = ReturnType<typeof dossierSummary>
+export { dossierSummary as parseDossierSummary }

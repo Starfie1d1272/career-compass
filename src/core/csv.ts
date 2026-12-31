@@ -17,6 +17,8 @@ export const JOBS_CSV_HEADERS = [
   'deadline',
   'follow_up_on',
   'next_action',
+  'cities',
+  'excluded_cities',
 ] as const
 
 export type JobsCsvHeader = (typeof JOBS_CSV_HEADERS)[number]

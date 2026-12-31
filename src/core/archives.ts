@@ -1,0 +1,89 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { parse, stringify } from 'yaml'
+import { atomicWriteFile, careerPaths, exists, listEntries, readOptional, requireId, workspaceFile } from './io.ts'
+import { sha256Hex } from './evidence.ts'
+import { outcomeField, parseOutcomeSummary, type ApplicationManifest, type ArtifactKind } from './application-types.ts'
+
+export const filenames: Record<ArtifactKind, string> = {
+  jd: 'jd.md', resume: 'resume.yml', evidence: 'evidence.json', pdf: 'resume.pdf',
+  web_form: 'web-form.md', receipt: 'receipt.md', rules: 'rules.md', plan: 'plan.yml',
+}
+
+export async function readArchive(root: string, id: string) {
+  const dir = await workspaceFile(root, join(careerPaths(root).applicationsDir, requireId(id)))
+  const outcome = await readOptional(await workspaceFile(root, join(dir, 'outcome.md'))) ?? ''
+  const raw = await readOptional(await workspaceFile(root, join(dir, 'manifest.yml')))
+  const files = new Set((await listEntries(dir)).filter(e => e.isFile()).map(e => e.name))
+  const legacy = raw === undefined
+  let manifest: ApplicationManifest
+  if (legacy) {
+    const header = parseOutcomeSummary(id, outcome, { has_resume: false, has_evidence: false, has_pdf: false })
+    const recordedId = outcomeField(outcome, 'application_id')
+    if (recordedId && recordedId !== id) throw new Error(`投递标识冲突 ${id}`)
+    manifest = {
+      version: 1, job_key: header.job_key ?? '', application_id: id, recorded_at: header.recorded_at,
+      applied_at: header.applied_at, confirmation: 'legacy', artifacts: [],
+    }
+    for (const [key, name] of Object.entries(filenames)) {
+      const kind = key as ArtifactKind
+      const file = name === 'resume.yml' && !files.has(name) ? 'resume.yaml' : name
+      if (!files.has(file)) continue
+      const actual = header.material_source === '实际提交件'
+      const state = kind === 'pdf' && actual ? 'submitted'
+        : kind === 'resume' && header.material_source.startsWith('当时草稿') ? 'draft'
+        : ['jd', 'rules', 'evidence', 'plan', 'receipt'].includes(kind) ? 'snapshot' : 'unconfirmed'
+      manifest.artifacts.push({
+        kind, file, state, sha256: sha256Hex(await readFile(join(dir, file))),
+        ...(kind === 'web_form' && { coverage: 'unknown' as const }),
+      })
+    }
+  } else {
+    manifest = parse(raw) as ApplicationManifest
+    if (manifest?.version !== 1 || manifest.application_id !== id || !Array.isArray(manifest.artifacts)) {
+      throw new Error(`投递清单无效 ${id}`)
+    }
+    requireId(manifest.job_key)
+    for (const a of manifest.artifacts) {
+      requireId(a.file)
+      if (!Object.hasOwn(filenames, a.kind) || !/^[a-f0-9]{64}$/.test(a.sha256)) throw new Error(`附件清单无效 ${id}`)
+    }
+  }
+  const has = (kind: ArtifactKind) => manifest.artifacts.some(a => a.kind === kind && files.has(a.file))
+  const summary = parseOutcomeSummary(id, outcome, {
+    has_resume: has('resume'), has_evidence: has('evidence'), has_pdf: has('pdf'),
+  }, manifest)
+  return { dir, legacy, manifest, outcome, summary, files }
+}
+
+export async function saveManifest(dir: string, manifest: ApplicationManifest) {
+  requireId(manifest.job_key)
+  await atomicWriteFile(join(dir, 'manifest.yml'), stringify(manifest, { lineWidth: 0 }))
+}
+
+export async function listArchives(root: string) {
+  const entries = await listEntries(await workspaceFile(root, careerPaths(root).applicationsDir))
+  const dirs = entries.filter(e => e.isDirectory() && !e.name.startsWith('.'))
+  const archives = await Promise.all(dirs.map(e => readArchive(root, e.name)))
+  return archives.sort((a, b) =>
+    b.manifest.recorded_at.localeCompare(a.manifest.recorded_at) ||
+    b.manifest.applied_at.localeCompare(a.manifest.applied_at) ||
+    b.manifest.application_id.localeCompare(a.manifest.application_id))
+}
+
+export async function listJobApplications(root: string, jobKey: string) {
+  return (await listArchives(root)).filter(a => a.manifest.job_key === jobKey).map(a => a.summary)
+}
+
+export async function getLatestJobApplication(root: string, jobKey: string) {
+  return (await listJobApplications(root, jobKey))[0] ?? null
+}
+
+export async function archiveErrors(root: string, manifest: ApplicationManifest) {
+  const errors: string[] = []
+  for (const a of manifest.artifacts) {
+    const path = await workspaceFile(root, join(careerPaths(root).applicationsDir, manifest.application_id, a.file))
+    if (!(await exists(path)) || sha256Hex(await readFile(path)) !== a.sha256) errors.push(a.file)
+  }
+  return errors
+}

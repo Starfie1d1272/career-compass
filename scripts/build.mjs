@@ -39,7 +39,7 @@ async function build() {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node20',
+    target: 'node24',
     sourcemap: true,
     external: NODE_EXTERNALS,
     banner: {
@@ -84,7 +84,7 @@ async function build() {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node20',
+    target: 'node24',
     sourcemap: true,
     external: NODE_EXTERNALS,
     banner: {

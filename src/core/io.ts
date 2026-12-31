@@ -1,27 +1,66 @@
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, readFile, readdir, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
 
-const workspaceLocks = new Map<string, Promise<unknown>>()
+export function requireId(id: string): string {
+  if (typeof id !== 'string' || !/^[\p{L}\p{N}_-][\p{L}\p{N}._-]*$/u.test(id)) {
+    throw new Error(`无效标识 ${id}`)
+  }
+  return id
+}
 
-/**
- * Serialize all mutations targeting the same workspace root so concurrent tool
- * calls, MCP calls, or UI command invocations never lose fields or race on index updates.
- */
-export async function withWorkspaceLock<T>(
-  workspaceRoot: string,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const key = resolve(workspaceRoot)
-  const previous = workspaceLocks.get(key) ?? Promise.resolve()
-  const next = previous.catch(() => undefined).then(fn)
-  workspaceLocks.set(key, next)
+// Refuse aliases into a different workspace, including existing parent symlinks.
+export async function workspaceFile(root: string, path: string) {
+  const target = resolveWithinWorkspace(root, path)
+  for (let item = target; item !== resolve(root); item = dirname(item)) {
+    const info = await lstat(item).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (info?.isSymbolicLink()) throw new Error(`路径越界 ${path}`)
+  }
+  return target
+}
+
+// SQLite's OS lock is released on crash. Never synchronously wait for another
+// call that may be yielding to the same JS event loop. No content lives here.
+export async function withWorkspaceLock<T>(workspaceRoot: string, fn: () => Promise<T>): Promise<T> {
+  const path = await workspaceFile(workspaceRoot, 'career/.compass/writer.sqlite')
+  await mkdir(dirname(path), { recursive: true })
+  const db = new DatabaseSync(path)
   try {
-    return await next
-  } finally {
-    if (workspaceLocks.get(key) === next) {
-      workspaceLocks.delete(key)
+    const started = Date.now()
+    for (;;) {
+      try {
+        db.exec('BEGIN IMMEDIATE')
+        break
+      } catch (error) {
+        if ((error as { errcode?: number }).errcode !== 5 || Date.now() - started > 15000) throw error
+        await delay(20)
+      }
     }
+    return await fn()
+  } finally {
+    db.close()
+  }
+}
+
+export async function readOptional(path: string) {
+  try {
+    return await readFile(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+export async function listEntries(path: string) {
+  try {
+    return (await readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
   }
 }
 
@@ -29,7 +68,8 @@ export async function exists(path: string): Promise<boolean> {
   try {
     await stat(path)
     return true
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return false
   }
 }
@@ -102,6 +142,9 @@ export function careerPaths(workspaceRoot: string) {
     jobsDir: join(careerDir, 'jobs'),
     jobsCsvPath: join(careerDir, 'jobs', 'jobs.csv'),
     dossiersDir: join(careerDir, 'jobs', 'dossiers'),
+    knowledgePath: join(careerDir, 'knowledge.yml'),
+    materialsDir: join(careerDir, 'materials'),
+    formsDir: join(careerDir, 'forms'),
     resumesDir: join(careerDir, 'resumes'),
     applicationsDir: join(careerDir, 'applications'),
   }
