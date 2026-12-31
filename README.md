@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/Starfie1d1272/career-compass)](https://github.com/Starfie1d1272/career-compass/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-Career Compass 是一个开源的 AI 职业探索与求职协作助手。用你熟悉的 Agent 梳理经历、对照真实岗位、定制简历和准备面试，把值得留存的资料和判断放回同一个本地工作区。换一次对话或换一个 Agent，也能接着做。
+Career Compass 是一个开源的 AI 职业探索与求职协作助手。用你熟悉的 Agent 梳理经历、对照真实岗位、定制简历和准备面试，把值得留存的资料和判断放回同一个本地工作区。它与 Agent 的原生记忆互补：具体事实、数字、措辞和用户纠正都能回到原始资料核验，换对话或换 Agent 也能继续。
 
 ## 怎么用它求职
 
