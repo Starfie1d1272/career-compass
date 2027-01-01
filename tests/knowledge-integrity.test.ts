@@ -116,6 +116,10 @@ describe('workspace revisions, scopes and immutable submissions', () => {
       expect.objectContaining({ path: 'career/applications/unknown/manifest.yml' }),
     ]))
     await expect(careerContext(root, { task: 'interview', application: 'owned' })).rejects.toThrow('owned/manifest.yml')
+    const library = await readFile(file('knowledge.yml'), 'utf8')
+    await writeFile(file('knowledge.yml'), 'version: [')
+    await expect(careerContext(root, { task: 'discover_jobs' })).rejects.toThrow('career/knowledge.yml')
+    await writeFile(file('knowledge.yml'), library)
     await writeFile(file('jobs/jobs.csv'), 'wrong_header\nbroken')
     await expect(careerContext(root, { task: 'discover_jobs' })).rejects.toThrow('career/jobs/jobs.csv')
   })

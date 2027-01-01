@@ -73,7 +73,7 @@ export async function inspectWorkspace(root: string, { audit = false, allowEmpty
   const names = async (dir: string) => (await listEntries(await workspaceFile(root, dir)))
     .filter(entry => entry.isFile()).map(entry => entry.name)
   const library: Library = await readLibrary(root).catch(error => {
-    if (!audit) throw error
+    if (!audit) throw new Error(`无法读取 career/knowledge.yml：${error instanceof Error ? error.message : String(error)}`)
     report('invalid_library', 'career/knowledge.yml', String(error))
     return { version: 1 as const, records: [], reviews: [] }
   })
