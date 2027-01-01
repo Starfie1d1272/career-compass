@@ -479,7 +479,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     await waitFor(() => expect(screen.getByTestId('job-detail-job-a').textContent).toContain('推送刷新后的摘要'))
   })
 
-  it('MarkdownReader renders dossier headings, lists, blockquotes, and safe links without raw markdown syntax', () => {
+  it('MarkdownReader renders dossier headings, lists, tables, blockquotes, and safe links without raw markdown syntax', () => {
     const md = [
       '# 云杉工具 · 应用开发工程师',
       '',
@@ -490,6 +490,11 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
       '> 合成示例 JD',
       '- 负责内部工具迭代',
       '',
+      '| 字段 | 填写内容 |',
+      '| --- | --- |',
+      '| 姓名 | **示例** |',
+      '| 链接 | [工作台](https://example.invalid/) |',
+      '',
       '<script>alert(1)</script>',
     ].join('\n')
 
@@ -499,6 +504,9 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     expect(container.querySelector('blockquote')?.textContent).toContain('合成示例 JD')
     expect(container.querySelector('a')?.getAttribute('href')).toBe('https://careers.example.invalid/jobs/app-002')
     expect(container.querySelector('script')).toBeNull()
+    expect(container.querySelector('table thead th')?.textContent).toBe('字段')
+    expect(container.querySelectorAll('table tbody tr')).toHaveLength(2)
+    expect(container.querySelector('table td strong')?.textContent).toBe('示例')
   })
 
   it('normalizes and resolves ?resume= URL deep links missing career/ prefix or using job_key', async () => {
