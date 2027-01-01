@@ -7,6 +7,7 @@ import { HistoryView, MaterialsView } from './MaterialsView.tsx'
 import { Relations } from './Relations.tsx'
 import { Today } from './Today.tsx'
 import { resolveResumeSelection } from './routes.ts'
+import { documentTitle } from './labels.ts'
 
 const tabs = { today: '今日', jobs: '岗位', knowledge: '知识库', graph: '图谱', resume: '材料', history: '投递' }
 type Tab = keyof typeof tabs
@@ -20,8 +21,8 @@ function initialRoute(web: boolean): Route {
   return { tab: Object.hasOwn(tabs, tab) ? tab as Tab : 'today', id: query.get('id') ?? '' }
 }
 
-function Reader({ adapter, path, close, version }: {
-  adapter: CareerUiAdapter; path: string; close: () => void; version: number
+function Reader({ adapter, path, title, close, version, archivedJd }: {
+  adapter: CareerUiAdapter; path: string; title: string; close: () => void; version: number; archivedJd: boolean
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [url, setUrl] = useState('')
@@ -47,16 +48,28 @@ function Reader({ adapter, path, close, version }: {
     return () => { live = false; if (blob) URL.revokeObjectURL(blob) }
   }, [adapter, binary, path])
   return <dialog ref={dialog} className="cc-reader" onCancel={close} data-testid="dossier-reader-modal"
-    onClick={event => { if (event.target === dialog.current) close() }} aria-label={name}>
+    onClick={event => { if (event.target === dialog.current) close() }} aria-label={title}>
     <div className="cc-bar">
-      <strong>{name}</strong>
+      <strong>{title}</strong>
       {url && <a href={url} download={name}>下载</a>}
+      {!binary && <button onClick={async () => {
+        try {
+          const bytes = await adapter.readBytes(path)
+          if (!bytes) { setError('原件暂不可用'); return }
+          const objectUrl = URL.createObjectURL(new Blob([Uint8Array.from(bytes)]))
+          const link = document.createElement('a')
+          link.href = objectUrl
+          link.download = name || 'document'
+          link.click()
+          setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
+        } catch { setError('下载失败') }
+      }}>下载原件</button>}
       <button className="cc-end" onClick={close}>关闭</button>
     </div>
     {binary ? <>
       {error}
-      {url && (binary === 'pdf' ? <iframe title={name} src={url} /> : <img alt={name} src={url} />)}
-    </> : <div className="cc-scroll cc-content"><TextDocument adapter={adapter} path={path} version={version} /></div>}
+      {url && (binary === 'pdf' ? <iframe title={title} src={url} /> : <img alt={title} src={url} />)}
+    </> : <div className="cc-scroll cc-content">{error && <p role="alert">{error}</p>}<TextDocument adapter={adapter} path={path} version={version} archivedJd={archivedJd} /></div>}
   </dialog>
 }
 
@@ -107,7 +120,10 @@ export function Workbench({ adapter, picker }: { adapter: CareerUiAdapter; picke
   const view = useMemo<CareerUiAdapter>(() => ({
     ...adapter,
     openDocument(path) {
-      if (data?.materials.some(m => m.path === path)) navigate('resume', path)
+      const material = data?.materials.find(m => m.path === path || m.mapping === path || m.source === path)
+      if (material) navigate('resume', material.path)
+      else if (path === 'career/knowledge.yml') navigate('knowledge', 'personal')
+      else if (path === 'career/jobs/jobs.csv') navigate('jobs')
       else setReader(path)
     },
   }), [adapter, data, navigate])
@@ -142,6 +158,8 @@ export function Workbench({ adapter, picker }: { adapter: CareerUiAdapter; picke
         {route.tab === 'history' && <HistoryView data={data} adapter={view} initial={route.id} />}
       </>}
     </main>
-    {reader && <Reader key={reader} path={reader} adapter={view} close={() => setReader('')} version={seq.current} />}
+    {reader && <Reader key={reader} path={reader} title={data ? documentTitle(data, reader) : '原件'}
+      archivedJd={!!data?.applications.some(a => a.artifacts?.some(file => file.kind === 'jd' &&
+        reader === `career/applications/${a.application_id}/${file.file}`))} adapter={view} close={() => setReader('')} version={seq.current} />}
   </div>
 }

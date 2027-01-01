@@ -12,7 +12,8 @@ export function resumeItems(data: Inventory) {
     return {
       path: m.path, kind: m.application ? 'archived' as const : 'draft' as const,
       label: m.title, updatedAt: m.updatedAt,
-      sublabel: m.application || (position ? [position.batch, position.location].filter(Boolean).join(' · ') : m.id),
+      sublabel: m.application ? (data.applications.find(a => a.application_id === m.application)?.applied_at || '日期待核') :
+        (position ? [position.batch, position.location].filter(Boolean).join(' · ') : new Date(m.updatedAt).toLocaleDateString('zh-CN')),
     }
   })
 }

@@ -3,6 +3,8 @@ import type { ResolvedEvidenceClaim } from '../core/evidence.ts'
 import type { WorkbenchData } from '../core/workbench.ts'
 import type { Material } from '../core/workspace.ts'
 
+import { experienceTitle, materialSubtitle, recordText } from './labels.ts'
+
 interface Node { key: string; label: string; sub?: string }
 interface Link {
   source: string
@@ -16,7 +18,6 @@ function network(data: WorkbenchData, materials: Material[], source: string) {
   const sentences = new Map<string, Node>()
   const drafts = new Map<string, Node>()
   const links: Link[] = []
-  const titles = new Map(data.experiences.map(e => [e.id, e.title]))
   for (const material of materials) {
     for (const claim of material.claims) {
       const seen = new Set<string>()
@@ -26,9 +27,9 @@ function network(data: WorkbenchData, materials: Material[], source: string) {
         if (seen.has(key)) continue
         seen.add(key)
         const sentence = 'sentence:' + claim.text
-        sources.set(key, { key, label: source ? ref.quote : titles.get(ref.id) ?? ref.id })
+        sources.set(key, { key, label: source ? ref.quote : experienceTitle(data, ref.id) })
         if (source) sentences.set(sentence, { key: sentence, label: claim.text })
-        drafts.set(material.path, { key: material.path, label: material.title, sub: material.application || material.id })
+        drafts.set(material.path, { key: material.path, label: material.title, sub: materialSubtitle(data, material) })
         links.push({ source: key, sentence, material, claim })
       }
     }
@@ -121,12 +122,12 @@ export function Relations({ data, initial, open, read }: {
         <div className="cc-net-labels">
           <strong>{source ? '摘录' : '经历'} · {sources.length}</strong>
           {!!source && <strong>原句 · {sentences.length}</strong>}
-          <strong>{history ? '归档' : '现役稿'} · {drafts.length}</strong>
+          <strong>{history ? '历史投递' : '当前材料'} · {drafts.length}</strong>
         </div>
         <Network {...graph} selected={selected} pick={setFocus} />
       </div>
       <aside key={selected} className="cc-scroll cc-graph-detail">
-        <h2>{draft?.label || doc?.title || selected}</h2>
+        <h2>{draft?.label || doc?.title || '经历原文'}</h2>
         <div className="cc-inline">
           {draft && <button onClick={() => open(draft.key)}>打开材料 ↗</button>}
           {doc && <button onClick={() => read(doc.id)}>完整经历 ↗</button>}
@@ -138,13 +139,12 @@ export function Relations({ data, initial, open, read }: {
           const label = draft ? sources.find(n => n.key === key)?.label : material.title
           const claims = [...new Set(group!.map(item => item.claim))]
           return <details key={key} open={Object.keys(groups).length < 3 || !!detail}>
-            <summary>{label ?? key} <small>· {claims.length}</small></summary>
+            <summary>{label || '经历原文'} <small>· {claims.length}</small></summary>
             {claims.map((claim, index) => <div className="cc-citation" key={index}>
               {claim.text !== detail && claim.text}
-              {claim.expression && <small>{claim.expression.id} · r{claim.expression.revision}</small>}
+              {claim.expression && <small>{recordText(data, claim.expression.id, claim.expression.revision)}</small>}
               {claim.supports?.map(pin => {
-                const fact = data.records.find(r => r.id === pin.id && r.revision === pin.revision)
-                return <small key={pin.id}>{pin.id} · r{pin.revision} {fact?.text}</small>
+                return <small key={pin.id}>{recordText(data, pin.id, pin.revision)}</small>
               })}
               {claim.reason && <small>{claim.reason}</small>}
             </div>)}

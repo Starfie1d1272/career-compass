@@ -804,7 +804,7 @@
 }
 .cc-artifacts button {
   display: grid;
-  grid-template-columns: 75px minmax(100px, 1fr) auto;
+  grid-template-columns: minmax(110px, 1fr) minmax(100px, 1fr) auto;
 }
 .cc-artifacts button span {
   text-align: right;
@@ -1185,11 +1185,7 @@
     padding: 5px;
   }
   .cc-artifacts button {
-    grid-template-columns: 1fr 2fr;
-  }
-  .cc-artifacts button span {
-    grid-column: 1/-1;
-    text-align: left;
+    grid-template-columns: minmax(95px, 1fr) minmax(90px, 1fr) auto;
   }
 }
 /*# sourceMappingURL=client.css.map */

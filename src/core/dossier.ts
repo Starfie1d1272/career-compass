@@ -47,6 +47,12 @@ function readJobText(md: string): JobDescription {
     const kind = current[1] === '招聘原文' ? 'original' : current[1] === '要点转述' ? 'summary' : 'unknown'
     return { kind, text: current[3].trim(), date: current[2].trim() === '待核' ? '' : current[2].trim() }
   }
+  // Snapshots written by snapshotDescription use the same labels without the live marker.
+  const snapshot = md.match(/^## (招聘原文|要点转述|来源待核)[ \t]*\r?\n(\d{4}-\d\d-\d\d)?[ \t]*\r?\n([\s\S]*?)(?=^## 当批规则与门槛[ \t]*$|(?![\s\S]))/m)
+  if (snapshot) {
+    const kind = snapshot[1] === '招聘原文' ? 'original' : snapshot[1] === '要点转述' ? 'summary' : 'unknown'
+    return { kind, date: snapshot[2] || '', text: snapshot[3].trim() }
+  }
   const sections = md.split(/^##\s+(?=\S)/m).slice(1)
   const updated = md.split(/^### 更新的 JD 原文[^\n]*\n/m)
   const bodies = updated.length > 1

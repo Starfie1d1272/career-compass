@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { WorkbenchData } from '../core/workbench.ts'
 import type { Impact } from '../core/impact.ts'
 import type { CareerUiAdapter } from './adapter.ts'
+import { applicationTitle, documentTitle } from './labels.ts'
 import { decorateAndSortJobs, getLocalTodayIso } from './board-logic.ts'
 
 const labels: Record<string, string> = {
@@ -37,7 +38,7 @@ function ReviewRow({ item, data, adapter, refresh }: {
         item.relation === 'direct' ? '直接依赖' : '可能相关'} · {data.materials.find(m => m.path === item.path)?.title}</small>
       <div>{item.text}</div>
     </summary>
-    {versions.slice(-2).map(r => <blockquote key={r.revision}><small>r{r.revision}</small> {r.text}</blockquote>)}
+    {versions.slice(-2).map(r => <blockquote key={r.revision}><small>{r.recorded_at.slice(0, 10)}</small> {r.text}</blockquote>)}
     <div className="cc-bar">
       <button onClick={() => adapter.openDocument(item.path)}>打开材料 ↗</button>
       {adapter.review && <>
@@ -68,7 +69,7 @@ export function Today({ data, adapter, openJob, openApp, refresh }: {
             <button key={rule.id} onClick={() => adapter.openDocument(rule.origin!.split('#')[0])}>{rule.text} ↗</button> :
             <small key={rule.id}>{rule.text}</small>)}
         </div>
-        {data.unresolved.map(id => <p className="cc-warn" key={id}>范围冲突 · {id}</p>)}
+        {data.unresolved.map(id => <p className="cc-warn" key={id}>求职范围待确认 · {data.records.find(r => r.id === id)?.text || '请核对个人约束'}</p>)}
         {!!data.conditional?.length && <small>工作类型待核 · {data.conditional.length}</small>}
         <h3>待办 · {rows.length}</h3>
         {rows.map(({ job, badgeLabel }) => <button key={job.job_key} className="cc-line" onClick={() => openJob(job.job_key)}>
@@ -85,9 +86,8 @@ export function Today({ data, adapter, openJob, openApp, refresh }: {
         </>}
         <h3>最近投递</h3>
         {data.applications.slice(0, 5).map(app => {
-          const job = data.jobs.find(j => j.job_key === app.job_key)
           return <button key={app.application_id} className="cc-line" onClick={() => openApp(app.application_id)}>
-            <span>{app.title || (job ? `${job.company} · ${job.role}` : app.application_id)}</span>
+            <span>{applicationTitle(data, app)}</span>
             <small>{app.applied_at || '日期待核'}</small>
           </button>
         })}
@@ -100,8 +100,13 @@ export function Today({ data, adapter, openJob, openApp, refresh }: {
         </div>
         {reviews.map(item => <ReviewRow key={item.fingerprint} item={item} data={data} adapter={adapter} refresh={refresh} />)}
         <h3>资料检查 · {data.issues.length}</h3>
-        {data.issues.map((issue, i) => <button key={i} className="cc-line" onClick={() => adapter.openDocument(issue.path)}>
-          <span>{labels[issue.code] ?? issue.code}<small>{issue.detail || issue.path.replace(/^career\//, '')}</small></span>
+        {data.issues.map((issue, i) => <button key={i} className="cc-line" onClick={() => {
+          const app = data.applications.find(a => issue.path.startsWith(`career/applications/${a.application_id}/`))
+          if (app) openApp(app.application_id)
+          else if (issue.job_key) openJob(issue.job_key)
+          else adapter.openDocument(issue.path)
+        }}>
+          <span>{labels[issue.code] ?? '资料待核'}<small>{documentTitle(data, issue.path)}</small></span>
           <small>{issue.severity === 'error' ? '异常' : '待核'}</small>
         </button>)}
         <h3>近期材料</h3>

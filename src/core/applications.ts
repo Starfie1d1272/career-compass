@@ -178,7 +178,7 @@ export async function recordApplicationUnlocked(
     if (copies.some(a => a.state === 'submitted')) material = 'actual_submission'
     else if (copies.some(a => a.state === 'draft')) material = 'workspace_draft'
     else if (copies.length) material = 'unconfirmed'
-    const original = prior?.outcome ?? `# 投递记录 · ${id}\n\n## 跟进与反馈日志\n`
+    const original = prior?.outcome ?? `# 投递记录\n\n## 跟进与反馈日志\n`
     const next = addNote(original, input.note)
     noteAppended = next !== original
     if (!prior || prior.legacy || JSON.stringify(manifest) !== originalManifest) await saveManifest(dest, manifest)
