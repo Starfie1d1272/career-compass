@@ -466,7 +466,7 @@ export function ResumePreviewView({
                       {extractExperienceTitle(expCache[src.id], src.id)}
                     </div>
                   )}
-                  {isArchived ? <button type="button" className="dsh-career-link" onClick={() => adapter.openDocument(`career/experiences/${src.id}.md`)}>完整经历 ↗</button> :
+                  {isArchived ? <button type="button" className="dsh-career-link" onClick={() => adapter.openDocument(`career/experiences/${src.id}.md`)}>当前完整经历 ↗</button> :
                   trace && <button type="button" className="dsh-career-link" onClick={() => trace(src.id)}>引文追踪 ↗</button>}
                   <blockquote>{src.quote ? `“${src.quote}”` : '（摘录为空）'}</blockquote>
                 </div>

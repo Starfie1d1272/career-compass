@@ -167,7 +167,7 @@ export function MaterialsView({ data, adapter, selected, setSelected, trace }: {
               {current.claims.filter(c => c.sources.length).map((claim, i) => <details key={i}>
                 <summary>{claim.text}</summary>
                 {claim.sources.map((source, j) => <blockquote key={j}>{source.quote}
-                  <button onClick={() => adapter.openDocument(`career/experiences/${source.id}.md`)}>{experienceTitle(data, source.id)} ↗</button>
+                  <button onClick={() => adapter.openDocument(`career/experiences/${source.id}.md`)}>{experienceTitle(data, source.id)}{current.application ? "（当前经历）" : ""} ↗</button>
                 </blockquote>)}
               </details>)}
             </section>}

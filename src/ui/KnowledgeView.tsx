@@ -20,6 +20,8 @@ const scopeLabels = {
 const profileLabels: Record<string, string> = {
   name: '姓名', school: '学校', degree: '学历', graduation_year: '毕业年份',
   location_preferences: '意向城市', email: '邮箱', phone: '电话', constraints: '求职约束',
+  english_name: '英文名', area: '专业方向', graduation_date: '毕业日期', url: '链接',
+  profiles: '个人主页', username: '用户名',
 }
 
 function Profile({ text }: { text: string }) {
@@ -29,7 +31,7 @@ function Profile({ text }: { text: string }) {
     const value = (field: unknown): React.ReactNode => Array.isArray(field)
       ? <ul>{field.map((item, i) => <li key={i}>{value(item)}</li>)}</ul>
       : field && typeof field === 'object'
-        ? <dl>{Object.entries(field).map(([key, item]) => <div key={key}><dt>{profileLabels[key] || key}</dt><dd>{value(item)}</dd></div>)}</dl>
+        ? <dl>{Object.entries(field).map(([key, item]) => <div key={key}><dt>{profileLabels[key] || key.replaceAll('_', ' ')}</dt><dd>{value(item)}</dd></div>)}</dl>
         : String(field ?? '')
     const { schema_version, ...fields } = profile
     return value(fields)

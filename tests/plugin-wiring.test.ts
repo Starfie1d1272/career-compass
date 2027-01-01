@@ -511,6 +511,13 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     expect(await screen.findByText('岗位职责')).toBeTruthy()
     expect(screen.getByText('全日制本科')).toBeTruthy()
     expect(container.textContent).not.toContain('尚未投递')
+    const legacyAdapter = { ...adapter, readText: async () =>
+      '# 老岗位档案\n- job_key: old-key\n\n## JD 原文\n旧档案中的岗位职责\n\n## 当批规则与门槛\n本科\n\n## 投递记录\n尚未投递'
+    }
+    rerender(createElement(TextDocument, { adapter: legacyAdapter, path: 'career/applications/b/jd.md', archivedJd: true }))
+    expect(await screen.findByText('旧档案中的岗位职责')).toBeTruthy()
+    expect(container.textContent).not.toContain('尚未投递')
+    expect(container.textContent).not.toContain('old-key')
     rerender(createElement(TextDocument, { adapter, path: 'career/applications/a/outcome.md' }))
     expect(await screen.findByText(/收到面试邀请/)).toBeTruthy()
     expect(container.textContent).not.toContain('internal-job')
