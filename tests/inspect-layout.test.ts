@@ -181,5 +181,5 @@ sections:
     expect(codeRes.ok).toBe(true)
     expect(codeRes.browserAvailable).toBe(true)
     expect(codeRes.orphanBullets).toEqual([])
-  })
+  }, 100_000) // Three sequential Chrome measurements, each independently capped at 30 seconds.
 })
