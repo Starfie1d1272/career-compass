@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "resume_sha256": "c2bd9c568b39ce1589529d5a32f166514a6632b6f0bdff3066f5079dfbc790da",
+  "generated_at": "2026-12-31T23:34:25.316Z",
+  "claims": [
+    {
+      "text": "根据社团干事反馈，在签到表中增加按学院去重和缺勤提醒。",
+      "sources": [
+        {
+          "id": "club-helper-tool",
+          "quote": "根据社团干事反馈迭代导出模板，增加按学院去重与缺勤提醒字段"
+        }
+      ],
+      "supports": [
+        {
+          "id": "club.template",
+          "revision": 1
+        }
+      ],
+      "expression": {
+        "id": "club.feedback",
+        "revision": 1
+      },
+      "pointer": "/项目描述",
+      "verified": true
+    },
+    {
+      "text": "参与排查表单编码异常导致的乱码问题，并将修复说明直接同步给活动负责人",
+      "sources": [
+        {
+          "id": "club-helper-tool",
+          "quote": "参与排查表单编码异常导致的乱码问题，并将修复说明直接同步给活动负责人"
+        }
+      ],
+      "supports": [
+        {
+          "id": "club.debug",
+          "revision": 1
+        }
+      ],
+      "pointer": "/问题处理",
+      "verified": true
+    }
+  ],
+  "needs_review": [],
+  "plan_sha256": "81f5851557028759fcb9f7b0310d525f14771d72b7c851bfb80c4ceb53d8ba29"
+}

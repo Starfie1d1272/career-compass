@@ -1,0 +1,130 @@
+version: 1
+records:
+  - author: user
+    status: confirmed
+    id: lab.samples
+    kind: fact
+    text: 整理观测数据并标注异常样本，将缺失时间戳与重复采样记录归类导出 CSV 供师兄建模使用
+    sources:
+      - id: lab-data-cleaning
+        quote: 本人整理观测数据并标注异常样本，将缺失时间戳与重复采样记录归类导出 CSV 供师兄建模使用
+    limits:
+      - 未承担模型训练与论文误差评估。
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.287Z
+  - author: user
+    status: confirmed
+    id: lab.checks
+    kind: fact
+    text: 编写 Python 校验脚本自动检查字段范围与编码一致性，并保留每次运行的问题清单
+    sources:
+      - id: lab-data-cleaning
+        quote: 编写 Python 校验脚本自动检查字段范围与编码一致性，并保留每次运行的问题清单
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+  - author: user
+    status: confirmed
+    id: club.template
+    kind: fact
+    text: 根据社团干事反馈迭代导出模板，增加按学院去重与缺勤提醒字段
+    sources:
+      - id: club-helper-tool
+        quote: 根据社团干事反馈迭代导出模板，增加按学院去重与缺勤提醒字段
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+  - author: user
+    status: confirmed
+    id: club.debug
+    kind: fact
+    text: 参与排查表单编码异常导致的乱码问题，并将修复说明直接同步给活动负责人
+    sources:
+      - id: club-helper-tool
+        quote: 参与排查表单编码异常导致的乱码问题，并将修复说明直接同步给活动负责人
+    limits:
+      - 复现与修复验证，界面复用现成组件。
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+  - author: user
+    status: confirmed
+    id: club.feedback
+    kind: expression
+    text: 根据社团干事反馈，在签到表中增加按学院去重和缺勤提醒。
+    supports:
+      - id: club.template
+        revision: 1
+    origin: 合成示例，简历审稿
+    reason: 保留使用者反馈和具体改动。
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+  - author: user
+    status: confirmed
+    id: work.preference
+    kind: preference
+    text: 喜欢定位失败，也想亲自把修复交给用户。
+    origin: preferences.md · 岗位对照
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+  - author: agent
+    status: proposed
+    id: company.size
+    kind: preference
+    text: 可能偏好小团队。
+    origin: 待验证的探索建议
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+  - author: user
+    status: confirmed
+    id: area.search
+    kind: constraint
+    text: 本轮搜索南京、深圳、上海。
+    slot: search.cities
+    cities:
+      - 南京
+      - 深圳
+      - 上海
+    scope:
+      task: discover_jobs
+    origin: 合成示例，搜索范围
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+  - author: user
+    status: confirmed
+    id: area.practice
+    kind: constraint
+    text: 实习期间只考虑南京。
+    slot: search.cities
+    cities:
+      - 南京
+    scope:
+      task: discover_jobs
+      employment: internship
+    valid_from: 2026-12-01
+    valid_until: 2027-06-30
+    origin: 合成示例，到岗条件
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+  - author: user
+    status: confirmed
+    id: club.review
+    kind: assessment
+    text: 社团工具能体现我如何把用户反馈变成具体改动。
+    supports:
+      - id: club.template
+        revision: 1
+    origin: 合成示例，项目复盘
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+  - author: user
+    status: confirmed
+    id: eval.selection
+    kind: decision
+    text: 先写样本检查，再写问题复现。
+    supports:
+      - id: lab.checks
+        revision: 1
+    scope:
+      job: demo-eval-2027-001
+    origin: 合成示例，选材记录
+    revision: 1
+    recorded_at: 2026-12-31T23:34:25.288Z
+reviews: []

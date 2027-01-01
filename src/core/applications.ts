@@ -1,409 +1,216 @@
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
-import { join } from 'node:path'
+import { mkdir, readFile, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { basename, dirname, extname, join } from 'node:path'
 import {
-  atomicMoveDir,
-  atomicWriteFile,
-  careerPaths,
-  ensureCareerWorkspace,
-  exists,
-  resolveWithinWorkspace,
-  stripUndefinedDeep,
-  withWorkspaceLock,
+  atomicMoveDir, atomicWriteFile, ensureCareerWorkspace, exists, readOptional, requireId,
+  withWorkspaceLock, workspaceFile,
 } from './io.ts'
-import { STAGE_RANK, jobFromCsvRow, jobToCsvRow, type JobRecord, type JobStage } from './job-types.ts'
-import { JOBS_CSV_HEADERS, parseCsvObjects, serializeCsvObjects } from './csv.ts'
-import { deriveEvidencePath, sha256Hex, type EvidenceFile } from './evidence.ts'
-import { parseOutcomeSummary, type ApplicationSummaryItem } from './application-types.ts'
+import { STAGE_RANK, type JobStage } from './job-types.ts'
+import { readJobs, writeJobsUnlocked } from './job-store.ts'
+import { parsePlan, planDigest } from './materials.ts'
+import { snapshotDescription } from './dossier.ts'
+import { deriveEvidencePath, sha256Hex } from './evidence.ts'
+import { archiveErrors, filenames, getLatestJobApplication, readArchive, saveManifest } from './archives.ts'
+import type { ApplicationManifest, Artifact, ArtifactKind, ArtifactState } from './application-types.ts'
 
-export { parseOutcomeSummary, type ApplicationSummaryItem }
+export { parseOutcomeSummary, type ApplicationSummaryItem } from './application-types.ts'
+export { listJobApplications, getLatestJobApplication } from './archives.ts'
 
 export interface ApplicationHooks {
-  /** Deterministic test hook for crash injection between atomic dir move and CSV update. */
   readonly beforeIndexUpdate?: (applicationId: string) => void | Promise<void>
 }
 
 export interface RecordApplicationInput {
-  readonly job_key: string
-  readonly application_id?: string
-  readonly applied_at?: string
-  readonly resume_path?: string
-  readonly pdf_path?: string
-  readonly is_submitted_artifact?: boolean
-  readonly note?: string
-  /** Set true ONLY when the user explicitly states they applied again to the same job. */
-  readonly reapply?: boolean
+  job_key: string
+  application_id?: string
+  applied_at?: string
+  resume_path?: string
+  pdf_path?: string
+  is_submitted_artifact?: boolean
+  pdf_state?: 'submitted' | 'draft' | 'unconfirmed'
+  web_form_path?: string
+  web_form_state?: 'draft' | 'read_back' | 'submitted' | 'unconfirmed'
+  web_form_coverage?: 'partial' | 'complete' | 'unknown'
+  receipt_path?: string
+  rules_path?: string
+  channel?: string
+  cities?: string[]
+  note?: string
+  reapply?: boolean
 }
 
 export interface RecordApplicationResult {
-  readonly status: 'created' | 'reused'
-  readonly application_id: string
-  readonly application_dir: string
-  readonly job_stage: JobStage
-  readonly material_source: 'actual_submission' | 'workspace_draft' | 'no_resume'
-  readonly evidence_frozen: boolean
-  readonly pdf_frozen: boolean
-  readonly pdf_updated?: boolean
-  readonly note_appended?: boolean
+  status: 'created' | 'reused'
+  application_id: string
+  application_dir: string
+  job_stage: JobStage
+  material_source: 'actual_submission' | 'workspace_draft' | 'no_resume' | 'unconfirmed'
+  evidence_frozen: boolean
+  pdf_frozen: boolean
+  pdf_updated?: boolean
+  note_appended?: boolean
+  artifacts: Artifact[]
 }
 
-function mintApplicationId(jobKey: string): string {
-  const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)
-  const suffix = randomBytes(2).toString('hex')
-  const prefix = jobKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'job'
-  return `app-${prefix}-${stamp}-${suffix}`
+function addNote(outcome: string, text?: string) {
+  const note = text?.trim().replace(/[\r\n]+/g, ' ')
+  if (!note || outcome.split(/\r?\n/).some(line => line.endsWith(`] ${note}`))) return outcome
+  return `${outcome.trimEnd()}\n- [${new Date().toISOString()}] ${note}\n`
 }
 
-async function readJobsLocal(workspaceRoot: string): Promise<JobRecord[]> {
-  const { jobsCsvPath } = careerPaths(workspaceRoot)
-  if (!(await exists(jobsCsvPath))) return []
-  const raw = await readFile(jobsCsvPath, 'utf8')
-  return parseCsvObjects(raw).map(jobFromCsvRow).filter((j) => j.job_key.length > 0)
-}
-
-async function writeJobsLocal(workspaceRoot: string, jobs: readonly JobRecord[]): Promise<void> {
-  const { jobsCsvPath } = careerPaths(workspaceRoot)
-  const csv = serializeCsvObjects(JOBS_CSV_HEADERS, jobs.map(jobToCsvRow))
-  await atomicWriteFile(jobsCsvPath, csv)
-}
-
-async function ensureJobStageAtLeastApplied(
-  workspaceRoot: string,
-  jobKey: string,
-): Promise<JobStage> {
-  const jobs = await readJobsLocal(workspaceRoot)
-  const idx = jobs.findIndex((j) => j.job_key === jobKey)
-  if (idx < 0) return 'applied'
-  const current = jobs[idx]
-  if (STAGE_RANK[current.stage] < STAGE_RANK.applied) {
-    jobs[idx] = { ...current, stage: 'applied' }
-    await writeJobsLocal(workspaceRoot, jobs)
-    return 'applied'
-  }
-  return current.stage
-}
-
-async function findExistingApplicationId(
-  workspaceRoot: string,
-  jobKey: string,
-): Promise<string | undefined> {
-  const { applicationsDir } = careerPaths(workspaceRoot)
-  if (!(await exists(applicationsDir))) return undefined
-  const entries = await readdir(applicationsDir, { withFileTypes: true })
-  const matches: string[] = []
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.tmp-')) continue
-    const outcomePath = join(applicationsDir, entry.name, 'outcome.md')
-    if (!(await exists(outcomePath))) continue
-    const text = await readFile(outcomePath, 'utf8')
-    if (text.includes(`- job_key: ${jobKey}`)) {
-      matches.push(entry.name)
-    }
-  }
-  matches.sort()
-  return matches[matches.length - 1]
-}
-
-export async function listJobApplications(
-  workspaceRoot: string,
-  jobKey: string,
-): Promise<ApplicationSummaryItem[]> {
-  const { applicationsDir } = careerPaths(workspaceRoot)
-  if (!(await exists(applicationsDir))) return []
-  const entries = await readdir(applicationsDir, { withFileTypes: true })
-  const items: ApplicationSummaryItem[] = []
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.tmp-')) continue
-    const appDir = join(applicationsDir, entry.name)
-    const outcomePath = join(appDir, 'outcome.md')
-    if (!(await exists(outcomePath))) continue
-    const text = await readFile(outcomePath, 'utf8')
-    if (!text.includes(`- job_key: ${jobKey}`)) continue
-    const [has_resume, has_evidence, has_pdf] = await Promise.all([
-      exists(join(appDir, 'resume.yml')),
-      exists(join(appDir, 'evidence.json')),
-      exists(join(appDir, 'resume.pdf')),
-    ])
-    items.push(parseOutcomeSummary(entry.name, text, { has_resume, has_evidence, has_pdf }))
-  }
-  items.sort((a, b) => b.application_id.localeCompare(a.application_id))
-  return stripUndefinedDeep(items)
-}
-
-export async function getLatestJobApplication(
-  workspaceRoot: string,
-  jobKey: string,
-): Promise<ApplicationSummaryItem | null> {
-  const list = await listJobApplications(workspaceRoot, jobKey)
-  return list[0] ?? null
-}
-
-function updateOutcomeHeader(
-  outcomeText: string,
-  updates: { pdfAttached?: boolean; materialLabel?: string; appliedAt?: string },
-): string {
-  let next = outcomeText
-  if (updates.pdfAttached !== undefined) {
-    if (/^- pdf_attached:/m.test(next)) {
-      next = next.replace(/^- pdf_attached:.*$/m, `- pdf_attached: ${updates.pdfAttached ? 'true' : 'false'}`)
-    }
-  }
-  if (updates.materialLabel !== undefined) {
-    if (/^- material_source:/m.test(next)) {
-      next = next.replace(/^- material_source:.*$/m, `- material_source: ${updates.materialLabel}`)
-    }
-  }
-  if (updates.appliedAt && updates.appliedAt.trim()) {
-    if (/^- applied_at:\s*未指定/m.test(next)) {
-      next = next.replace(/^- applied_at:.*$/m, `- applied_at: ${updates.appliedAt.trim()}`)
-    }
-  }
-  return next
-}
-
-async function applySupplementsToExisting(
-  workspaceRoot: string,
-  appDir: string,
-  input: RecordApplicationInput,
-): Promise<{
-  materialSource: RecordApplicationResult['material_source']
-  evidenceFrozen: boolean
-  pdfFrozen: boolean
-  pdfUpdated: boolean
-  noteAppended: boolean
-}> {
-  const outcomePath = join(appDir, 'outcome.md')
-  let outcomeText = (await exists(outcomePath)) ? await readFile(outcomePath, 'utf8') : ''
-  let pdfUpdated = false
-  let noteAppended = false
-
-  if (input.pdf_path) {
-    const pdfAbs = resolveWithinWorkspace(workspaceRoot, input.pdf_path)
-    if (await exists(pdfAbs)) {
-      const pdfBytes = await readFile(pdfAbs)
-      await atomicWriteFile(join(appDir, 'resume.pdf'), pdfBytes)
-      pdfUpdated = true
-      outcomeText = updateOutcomeHeader(outcomeText, {
-        pdfAttached: true,
-        materialLabel: '实际提交件',
-        appliedAt: input.applied_at,
+async function collectArtifacts(root: string, input: RecordApplicationInput, first: boolean) {
+  const key = input.job_key
+  const files: { kind: ArtifactKind; bytes: Buffer; state: ArtifactState; extension?: string; forKind?: 'resume' | 'web_form' }[] = []
+  const read = async (path: string) => readFile(await workspaceFile(root, path))
+  async function collectMaterial(path: string, kind: 'resume' | 'web_form', state: ArtifactState) {
+    const bytes = await read(path)
+    files.push({ kind, bytes, state })
+    const resume = kind === 'resume'
+    const digest = sha256Hex(bytes)
+    const stem = basename(path).replace(resume ? /\.resume\.ya?ml$/ : /\.md$/, '')
+    const mapping = resume ? deriveEvidencePath(path) : join(dirname(path), `${stem}.evidence.json`)
+    const evidence = await readOptional(await workspaceFile(root, mapping))
+    if (evidence) {
+      let matching = false
+      try { matching = JSON.parse(evidence).resume_sha256 === digest } catch { /* unrelated or invalid */ }
+      if (matching) files.push({
+        kind: resume ? 'evidence' : 'form_evidence', bytes: Buffer.from(evidence), state: 'snapshot', forKind: kind,
       })
     }
-  } else if (input.applied_at?.trim()) {
-    outcomeText = updateOutcomeHeader(outcomeText, { appliedAt: input.applied_at })
-  }
-
-  const trimmedNote = input.note?.trim()
-  if (trimmedNote) {
-    // Idempotent note append: skip if exact note already exists in outcome.md
-    const alreadyPresent = outcomeText
-      .split(/\r?\n/)
-      .some((line) => line.endsWith(`] ${trimmedNote}`) || line.trim() === trimmedNote)
-    if (!alreadyPresent) {
-      outcomeText = `${outcomeText.trimEnd()}\n- [${new Date().toISOString()}] ${trimmedNote}\n`
-      noteAppended = true
+    const raw = await readOptional(await workspaceFile(root, `career/${resume ? 'materials' : 'forms'}/${stem}.yml`))
+    if (raw) {
+      let plan
+      try { plan = parsePlan(raw) } catch { return }
+      if (plan.rendered?.output === digest && plan.rendered.source === planDigest(plan)) {
+        files.push({ kind: resume ? 'plan' : 'form_plan', bytes: Buffer.from(raw), state: 'snapshot', forKind: kind })
+      }
     }
   }
-
-  if (pdfUpdated || noteAppended || input.applied_at?.trim()) {
-    await atomicWriteFile(outcomePath, outcomeText)
+  const path = input.resume_path || `career/resumes/${key}.resume.yml`
+  if (input.is_submitted_artifact && !input.resume_path) throw new Error('缺少实际提交件路径')
+  if ((first || input.resume_path) && (input.resume_path || await exists(await workspaceFile(root, path)))) {
+    await collectMaterial(path, 'resume', input.is_submitted_artifact ? 'submitted' : 'draft')
   }
-
-  const pdfFrozen = await exists(join(appDir, 'resume.pdf'))
-  const evidenceFrozen = await exists(join(appDir, 'evidence.json'))
-  const materialSource: RecordApplicationResult['material_source'] =
-    pdfFrozen || outcomeText.includes('实际提交件')
-      ? 'actual_submission'
-      : outcomeText.includes('当时草稿')
-        ? 'workspace_draft'
-        : 'no_resume'
-
-  return { materialSource, evidenceFrozen, pdfFrozen, pdfUpdated, noteAppended }
+  if (input.pdf_path) {
+    files.push({ kind: 'pdf', bytes: await read(input.pdf_path), state: input.pdf_state ?? 'unconfirmed' })
+  }
+  if (input.web_form_path) {
+    await collectMaterial(input.web_form_path, 'web_form', input.web_form_state ?? 'unconfirmed')
+  }
+  if (input.receipt_path) {
+    const extension = extname(input.receipt_path).toLowerCase()
+    if (!/^\.(?:pdf|png|jpe?g|webp|md|txt)$/.test(extension)) throw new Error('回执文件类型无效')
+    files.push({ kind: 'receipt', bytes: await read(input.receipt_path), state: 'snapshot', extension })
+  }
+  if (input.rules_path) files.push({ kind: 'rules', bytes: await read(input.rules_path), state: 'snapshot' })
+  return files
 }
 
-/**
- * Internal unlocked implementation of application archival so `upsertJob`
- * can invoke it inside the same workspace lock without deadlocking.
- *
- * Semantics:
- * - First archival: stage artifacts in sibling `.tmp-*` dir, atomically move into place, advance stage >= applied.
- * - Same-application supplement (`!reapply` and existing app found): supplement PDF and/or idempotently append feedback note.
- * - Explicit reapply (`reapply: true`): if `application_id` already exists on disk, reuse it idempotently; otherwise create a new ID.
- */
 export async function recordApplicationUnlocked(
-  workspaceRoot: string,
-  input: RecordApplicationInput,
-  hooks?: ApplicationHooks,
+  root: string, input: RecordApplicationInput, hooks?: ApplicationHooks,
 ): Promise<RecordApplicationResult> {
-  const paths = await ensureCareerWorkspace(workspaceRoot)
-
-  let existingId: string | undefined
-  if (input.reapply) {
-    // Explicit reapply retry idempotency: if caller supplied an existing application_id, reuse it
-    if (input.application_id) {
-      const candidateDir = resolveWithinWorkspace(paths.applicationsDir, input.application_id)
-      if (await exists(candidateDir)) {
-        existingId = input.application_id
-      }
-    }
-  } else {
-    existingId = input.application_id
-      ? ((await exists(resolveWithinWorkspace(paths.applicationsDir, input.application_id)))
-          ? input.application_id
-          : undefined)
-      : await findExistingApplicationId(workspaceRoot, input.job_key)
+  const key = requireId(input.job_key)
+  const paths = await ensureCareerWorkspace(root)
+  const jobs = await readJobs(root)
+  const job = jobs.find(j => j.job_key === key)
+  if (!job) throw new Error(`未知岗位 ${key}`)
+  const provided = input.application_id === undefined ? undefined : requireId(input.application_id)
+  const latest = !provided && !input.reapply ? await getLatestJobApplication(root, key) : null
+  const id = provided ?? latest?.application_id ?? `app-${randomUUID()}`
+  const dir = await workspaceFile(root, join(paths.applicationsDir, id))
+  const prior = await exists(dir) ? await readArchive(root, id) : undefined
+  if (prior && prior.manifest.job_key !== key) throw new Error(`投递与岗位不一致 ${id}`)
+  if (prior && (await archiveErrors(root, prior.manifest)).length) throw new Error(`归档附件已变化 ${id}`)
+  const now = new Date().toISOString()
+  const manifest: ApplicationManifest = prior?.manifest ?? {
+    version: 1, job_key: key, application_id: id, recorded_at: now, applied_at: input.applied_at?.trim() ?? '',
+    confirmation: 'user', title: `${job.company} · ${job.role}`,
+    ...(input.channel && { channel: input.channel }), ...(input.cities && { cities: input.cities }),
+    artifacts: [],
   }
-
-  if (existingId) {
-    const appDir = resolveWithinWorkspace(paths.applicationsDir, existingId)
-    const supplement = await applySupplementsToExisting(workspaceRoot, appDir, input)
-    if (hooks?.beforeIndexUpdate) {
-      await hooks.beforeIndexUpdate(existingId)
-    }
-    const jobStage = await ensureJobStageAtLeastApplied(workspaceRoot, input.job_key)
-    return stripUndefinedDeep({
-      status: 'reused' as const,
-      application_id: existingId,
-      application_dir: appDir,
-      job_stage: jobStage,
-      material_source: supplement.materialSource,
-      evidence_frozen: supplement.evidenceFrozen,
-      pdf_frozen: supplement.pdfFrozen,
-      pdf_updated: supplement.pdfUpdated,
-      note_appended: supplement.noteAppended,
-    })
+  const originalManifest = JSON.stringify(manifest)
+  if (input.channel && manifest.channel && input.channel !== manifest.channel) throw new Error('投递渠道冲突')
+  if (input.cities && manifest.cities && JSON.stringify(input.cities) !== JSON.stringify(manifest.cities)) {
+    throw new Error('投递城市冲突')
   }
-
-  const appId = input.application_id?.trim() || mintApplicationId(input.job_key)
-  const targetDir = resolveWithinWorkspace(paths.applicationsDir, appId)
-  const tempDir = join(paths.applicationsDir, `.tmp-${appId}-${randomBytes(3).toString('hex')}`)
-  await mkdir(tempDir, { recursive: true })
-
-  let evidenceFrozen = false
-  let pdfFrozen = false
-  let materialSource: RecordApplicationResult['material_source'] = 'no_resume'
-
+  if (input.channel) manifest.channel = input.channel
+  if (input.cities) manifest.cities = input.cities
+  if (input.applied_at && !manifest.applied_at) manifest.applied_at = input.applied_at.trim()
+  if (input.applied_at && manifest.applied_at !== input.applied_at.trim()) throw new Error('投递日期冲突')
+  const files = await collectArtifacts(root, input, !prior)
+  if (!prior) {
+    const md = await readOptional(await workspaceFile(root, join(paths.dossiersDir, `${key}.md`)))
+    if (md) files.push({ kind: 'jd', state: 'snapshot', bytes: Buffer.from(snapshotDescription(job, md)) })
+  }
+  const dest = prior ? dir : join(paths.applicationsDir, `.tmp-${randomUUID()}`)
+  if (!prior) await mkdir(dest)
+  let pdfUpdated = false
+  let noteAppended = false
+  let material: RecordApplicationResult['material_source'] = 'no_resume'
+  const has = (kind: ArtifactKind) => manifest.artifacts.some(a => a.kind === kind)
   try {
-    // Freeze JD if dossier exists
-    const dossierPath = resolveWithinWorkspace(paths.dossiersDir, `${input.job_key}.md`)
-    if (await exists(dossierPath)) {
-      await copyFile(dossierPath, join(tempDir, 'jd.md'))
-    }
-
-    // Freeze resume YAML & matching evidence if available
-    const resumePath = input.resume_path
-      ? resolveWithinWorkspace(workspaceRoot, input.resume_path)
-      : resolveWithinWorkspace(paths.resumesDir, `${input.job_key}.resume.yml`)
-
-    if (await exists(resumePath)) {
-      const resumeBytes = await readFile(resumePath)
-      const resumeSha = sha256Hex(resumeBytes)
-      await writeFile(join(tempDir, 'resume.yml'), resumeBytes)
-      materialSource = input.is_submitted_artifact ? 'actual_submission' : 'workspace_draft'
-
-      const evPath = deriveEvidencePath(resumePath)
-      if (await exists(evPath)) {
-        try {
-          const evRaw = await readFile(evPath, 'utf8')
-          const evParsed = JSON.parse(evRaw) as Partial<EvidenceFile>
-          if (evParsed.resume_sha256 === resumeSha) {
-            await writeFile(join(tempDir, 'evidence.json'), evRaw, 'utf8')
-            evidenceFrozen = true
-          }
-        } catch {
-          // Invalid evidence is not frozen into the snapshot
-        }
+    const names = new Map<ArtifactKind, string>()
+    for (const { kind, state, bytes, extension, forKind } of files) {
+      const sha256 = sha256Hex(bytes)
+      const coverage = kind === 'web_form' ? input.web_form_coverage ?? 'unknown' : undefined
+      const parent = forKind && names.get(forKind)
+      const duplicate = manifest.artifacts.find(a => a.kind === kind && a.sha256 === sha256 &&
+        a.state === state && a.coverage === coverage && a.for_file === parent)
+      if (duplicate) {
+        names.set(kind, duplicate.file)
+        continue
       }
+      const name = extension ? `receipt${extension}` : filenames[kind]
+      const ext = extname(name)
+      const file = has(kind) ? `${name.slice(0, -ext.length)}-${manifest.artifacts.length + 1}-${sha256.slice(0, 12)}${ext}` : name
+      const target = await workspaceFile(root, join(dest, file))
+      if (await exists(target)) {
+        if (sha256Hex(await readFile(target)) !== sha256) throw new Error(`附件已存在 ${file}`)
+      } else await atomicWriteFile(target, bytes)
+      names.set(kind, file)
+      manifest.artifacts.push({
+        kind, file, state, sha256, recorded_at: now,
+        ...(coverage && { coverage }), ...(parent && { for_file: parent }),
+      })
+      if (kind === 'pdf') pdfUpdated = true
     }
-
-    // Freeze optional PDF if explicitly supplied
-    if (input.pdf_path) {
-      const pdfAbs = resolveWithinWorkspace(workspaceRoot, input.pdf_path)
-      if (await exists(pdfAbs)) {
-        await copyFile(pdfAbs, join(tempDir, 'resume.pdf'))
-        pdfFrozen = true
-        materialSource = 'actual_submission'
-      }
-    }
-
-    const materialLabel =
-      materialSource === 'actual_submission'
-        ? '实际提交件'
-        : materialSource === 'workspace_draft'
-          ? '当时草稿（工作区版本，非用户确认的实际提交附件）'
-          : '无简历快照（按 JD 记录已投）'
-
-    const outcomeLines = [
-      `# 投递记录 · ${appId}`,
-      '',
-      `- job_key: ${input.job_key}`,
-      `- application_id: ${appId}`,
-      `- recorded_at: ${new Date().toISOString()}`,
-      `- applied_at: ${input.applied_at?.trim() || '未指定（按记录日计）'}`,
-      `- material_source: ${materialLabel}`,
-      `- pdf_attached: ${pdfFrozen ? 'true' : 'false'}`,
-      `- evidence_frozen: ${evidenceFrozen ? 'true' : 'false'}`,
-      '',
-      '## 跟进与反馈日志',
-      ...(input.note?.trim() ? [`- [${new Date().toISOString()}] ${input.note.trim()}`] : []),
-      '',
-    ]
-
-    await writeFile(join(tempDir, 'outcome.md'), outcomeLines.join('\n'), 'utf8')
-
-    // Atomic commit of snapshot directory BEFORE updating index
-    await atomicMoveDir(tempDir, targetDir)
+    const copies = manifest.artifacts.filter(a => ['resume', 'pdf'].includes(a.kind))
+    if (copies.some(a => a.state === 'submitted')) material = 'actual_submission'
+    else if (copies.some(a => a.state === 'draft')) material = 'workspace_draft'
+    else if (copies.length) material = 'unconfirmed'
+    const original = prior?.outcome ?? `# 投递记录 · ${id}\n\n## 跟进与反馈日志\n`
+    const next = addNote(original, input.note)
+    noteAppended = next !== original
+    if (!prior || prior.legacy || JSON.stringify(manifest) !== originalManifest) await saveManifest(dest, manifest)
+    if (!prior || noteAppended) await atomicWriteFile(join(dest, 'outcome.md'), next)
+    if (!prior) await atomicMoveDir(dest, dir)
   } catch (error) {
-    await rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
+    if (!prior) await rm(dest, { recursive: true, force: true })
     throw error
   }
-
-  if (hooks?.beforeIndexUpdate) {
-    await hooks.beforeIndexUpdate(appId)
+  await hooks?.beforeIndexUpdate?.(id)
+  if (STAGE_RANK[job.stage] < STAGE_RANK.applied) {
+    job.stage = 'applied'
+    await writeJobsUnlocked(root, jobs)
   }
-
-  const jobStage = await ensureJobStageAtLeastApplied(workspaceRoot, input.job_key)
-
-  return stripUndefinedDeep({
-    status: 'created' as const,
-    application_id: appId,
-    application_dir: targetDir,
-    job_stage: jobStage,
-    material_source: materialSource,
-    evidence_frozen: evidenceFrozen,
-    pdf_frozen: pdfFrozen,
-  })
+  return {
+    status: prior ? 'reused' : 'created', application_id: id, application_dir: dir, job_stage: job.stage,
+    material_source: material, evidence_frozen: has('evidence'), pdf_frozen: has('pdf'),
+    pdf_updated: pdfUpdated, note_appended: noteAppended, artifacts: manifest.artifacts,
+  }
 }
 
-export async function recordApplication(
-  workspaceRoot: string,
-  input: RecordApplicationInput,
-  hooks?: ApplicationHooks,
-): Promise<RecordApplicationResult> {
-  return withWorkspaceLock(workspaceRoot, () =>
-    recordApplicationUnlocked(workspaceRoot, input, hooks),
-  )
+export async function recordApplication(root: string, input: RecordApplicationInput, hooks?: ApplicationHooks) {
+  return withWorkspaceLock(root, () => recordApplicationUnlocked(root, input, hooks))
 }
 
-export async function appendApplicationOutcome(
-  workspaceRoot: string,
-  applicationId: string,
-  entry: string,
-): Promise<string> {
-  return withWorkspaceLock(workspaceRoot, async () => {
-    const outcomePath = resolveWithinWorkspace(
-      careerPaths(workspaceRoot).applicationsDir,
-      join(applicationId, 'outcome.md'),
-    )
-    const prev = (await exists(outcomePath)) ? await readFile(outcomePath, 'utf8') : ''
-    const trimmed = entry.trim()
-    if (!trimmed) return outcomePath
-    const alreadyPresent = prev
-      .split(/\r?\n/)
-      .some((line) => line.endsWith(`] ${trimmed}`) || line.trim() === trimmed)
-    if (alreadyPresent) return outcomePath
-    const next = `${prev.trimEnd()}\n- [${new Date().toISOString()}] ${trimmed}\n`
-    await atomicWriteFile(outcomePath, next)
-    return outcomePath
+export async function appendApplicationOutcome(root: string, id: string, entry: string) {
+  return withWorkspaceLock(root, async () => {
+    const { dir, outcome, manifest } = await readArchive(root, id)
+    if (!manifest.job_key) throw new Error(`未知投递 ${id}`)
+    const path = join(dir, 'outcome.md')
+    const next = addNote(outcome, entry)
+    if (next !== outcome) await atomicWriteFile(path, next)
+    return path
   })
 }

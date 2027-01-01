@@ -19,17 +19,15 @@
 - **其余项目提炼支撑信号**：未入选旗舰位的项目若含 JD 相关的技能、工具或交付证据，可压缩为次要条目或提炼支撑信号融入工作/技能模块，并保留原始项目归属与确认过的角色边界。
 
 ### 3. 组织简历内容
-先挑项目与实习中最有说服力的内容，再从中提炼技能和简介。标题已说清的信息可以省略。使用 v1.0 YAML（`career/resumes/<job_key>.resume.yml`），通过 `order` 按岗位需要安排展示顺序。
+先挑项目与实习中最有说服力的内容，再从中提炼技能和简介。标题已说清的信息可以省略。用 `career_context {task: "tailor_resume", job: "<job_key>"}` 找选材源稿，在源稿的 `document` 内通过 `order` 调整展示顺序。
 
 ### 4. 去 AI 味审校与证据核对
 1. 按写作指南的「逐句推敲」审稿。保留能打动招聘方或值得展开的内容。
 2. 摘录用于查出处，还要确认它支持整句的行动、责任、因果及结果。若措辞会缩小或夸大实际贡献，换成准确且有力的表达；经本人澄清的事实按原意同步回经历库。
-3. **调用 `career_validate_resume`**：
-   - 入参边界见 `SKILL.md`「事实与证据边界」（仅传 `job_key` 与 `claims`，不自算哈希或指针）。
-   - 覆盖可见的简介和经历要点。检查 `evidence.needs_review`，对 `missing_claim` 补交遗漏的原句与摘录，同文歧义补充 `itemName` 或 `sectionId`。重新校验时传完整 claims，避免覆盖已有映射。
+3. **更新选材源稿并生成**：原句与来源一起移动，参考 `SKILL.md` 的 `career_material preview` → `render`。只有尚无源稿的旧裸 YAML 才用 `career_validate_resume`。它会检查可见简介和经历要点，遗漏或同文歧义时补原句、摘录与 `itemName` 或 `sectionId`。
 4. **排版自检与交付提示**：
    - **以默认档（`balanced`）作为可复现排版基线**：优先整理内容，再根据阅读效果采用用户确认的版式或字号。最终交付以实际导出的文档为准，不以换预设或缩小字号掩盖溢出。
-   - **闭环自检直到达标**（修改文案 → 重跑 `career_validate_resume` → 重跑 `inspect-layout`）：
+   - **闭环自检直到达标**（修改文案 → 用 `career_material` 再生成 → 重跑 `inspect-layout`）：
      ```bash
      career-compass inspect-layout career/resumes/<job_key>.resume.yml --workspace . --preset balanced
      ```
@@ -44,7 +42,7 @@
 
 ### 最小合法 `resume.yml` v1.0 骨架
 
-首次生成 `career/resumes/<job_key>.resume.yml` 时直接按以下字段编写（`document.language` 支持 `zh-hans` / `zh-hant-hk` / `zh-hant-tw` / `en` / `es` / `fr` / `no`；`sections[].type` 支持 `education` / `projects` / `work` / `skills` / `certificates` / `awards` / `langAndInterests`）：
+新稿把下面的结构放进 `career/materials/<id>.yml` 的 `document`，上层另设 `version: 1` 和 `job_key`。简介与经历要点须用 `{text, sources: [{id, quote}]}` 或 `{use: {id, revision}}` 代替示例字符串，再生成 v1.0 简历（`document.language` 支持 `zh-hans` / `zh-hant-hk` / `zh-hant-tw` / `en` / `es` / `fr` / `no`；`sections[].type` 支持 `education` / `projects` / `work` / `skills` / `certificates` / `awards` / `langAndInterests`）：
 
 ```yaml
 schema:
@@ -106,7 +104,7 @@ sections:
 ## 二、面试准备体系
 
 ### 1. 定位冻结版本与依据来源
-- 用户未指定岗位时，优先定位最近一次申请记录（`career/applications/<application_id>/`）。
+- 用户未指定岗位时，优先定位最近一次申请记录；再用 `career_context {task: "interview", application: "<application_id>"}` 读取冻结版与后来修订。
 - 优先使用用户确认的**实际提交件**；若暂无确认提交件，则使用冻结的**当时草稿**并在开场明确说明；若无简历快照，则按 `jd.md` 展开练习。
 - 若用户后续修改了简历草稿，模拟面试仍以**冻结的那一版**为准，保持与面试官手中材料一致。
 

@@ -11,6 +11,7 @@ import {
   type LayoutPresetId,
   type PaginationMetrics,
 } from '../resume/index.ts'
+import type { Impact } from '../core/impact.ts'
 import type { EvidenceFile } from '../core/evidence.ts'
 import type { CareerUiAdapter } from './adapter.ts'
 import { sha256HexClient } from './sha256.ts'
@@ -19,10 +20,13 @@ export interface ResumePreviewViewProps {
   readonly resumeRelPath: string
   readonly rawBytes: Uint8Array | null
   readonly adapter: CareerUiAdapter
+  readonly mapping?: string | null
+  readonly impacts?: Impact[]
+  readonly trace?: (id: string) => void
 }
 
 export function isArchivedResumePath(pathOrAddress: string): boolean {
-  return /\/applications\/[^/]+\/resume\.ya?ml$/i.test(pathOrAddress.replaceAll('\\', '/'))
+  return /\/applications\/[^/]+\/resume(?:-[\w-]+)?\.ya?ml$/i.test(pathOrAddress.replaceAll('\\', '/'))
 }
 
 /**
@@ -116,9 +120,12 @@ export function ResumePreviewView({
   resumeRelPath,
   rawBytes,
   adapter,
+  impacts,
+  mapping,
+  trace,
 }: ResumePreviewViewProps): ReactNode {
   const isArchived = useMemo(() => isArchivedResumePath(resumeRelPath), [resumeRelPath])
-  const evidenceRelPath = useMemo(() => deriveEvidenceRelPath(resumeRelPath), [resumeRelPath])
+  const evidenceRelPath = mapping === undefined ? deriveEvidenceRelPath(resumeRelPath) : mapping
 
   const [yamlHash, setYamlHash] = useState<string | null>(null)
   const [evidenceRaw, setEvidenceRaw] = useState<string | null>(null)
@@ -210,7 +217,7 @@ export function ResumePreviewView({
     setCopyNotice('')
     try {
       await navigator.clipboard.writeText(reference)
-      setCopyNotice('已复制引用，粘贴回 AI 对话即可')
+      setCopyNotice('已复制')
     } catch {
       setManualReference(reference)
     }
@@ -280,13 +287,16 @@ export function ResumePreviewView({
     for (const bullet of bullets) map.set(bullet.pointer, 'needs_review')
     for (const claim of evidenceState.file.claims) {
       if (!claim.pointer || !map.has(claim.pointer)) continue
+      if (!bullets.some(b => b.pointer === claim.pointer && b.text === claim.text)) continue
       const sources = Array.isArray(claim.sources) ? claim.sources : []
       if (!claim.verified || sources.length === 0 || sources.some((s) => !(s.quote ?? '').trim())) {
         map.set(claim.pointer, 'needs_review')
         continue
       }
       if (!isArchived) {
-        let driftReason: string | null = null
+        const pending = impacts?.find(i => i.path === resumeRelPath && i.pointer === claim.pointer &&
+          (i.state === 'review' || i.state === 'rewrite'))
+        let driftReason: string | null = pending ? `${pending.id} · r${pending.revision}` : null
         for (const src of sources) {
           if (!(src.id in expCache)) {
             driftReason = '正在读取经历原文…'
@@ -295,11 +305,11 @@ export function ResumePreviewView({
           const expText = expCache[src.id]
           const expLabel = extractExperienceTitle(expText, src.id)
           if (expText === null) {
-            driftReason = `经历源文件「${expLabel}」已缺失，请重新核验。`
+            driftReason = `原文缺失 · ${expLabel}`
             break
           }
           if (!normalizeWhitespace(expText).includes(normalizeWhitespace(src.quote))) {
-            driftReason = `原经历摘录已变化（${expLabel}），请重新核验。`
+            driftReason = `摘录有变 · ${expLabel}`
             break
           }
         }
@@ -312,7 +322,7 @@ export function ResumePreviewView({
       map.set(claim.pointer, 'verified')
     }
     return { pointerStatus: map, driftedPointers: drifted }
-  }, [bullets, evidenceState, expCache, isArchived])
+  }, [bullets, evidenceState, expCache, isArchived, impacts, resumeRelPath])
 
   const selectedClaim = useMemo(() => {
     if (!activePointer || evidenceState.status !== 'valid' || !evidenceState.file) return null
@@ -320,13 +330,13 @@ export function ResumePreviewView({
   }, [activePointer, evidenceState])
 
   if (!rawBytes) {
-    return <div className="dsh-career-root dsh-career-muted">等待读取简历 YAML 字节…</div>
+    return <div className="dsh-career-root dsh-career-muted">读取中</div>
   }
 
   if (!parsed || !parsed.ok || !model) {
     return (
       <div className="dsh-career-root dsh-career-error-panel" data-testid="resume-parse-error">
-        <div className="dsh-career-error-title">简历 YAML 解析或校验失败（已隐藏旧预览）</div>
+        <div className="dsh-career-error-title">简历格式错误</div>
         <ul className="dsh-career-issue-list">
           {(parsed && !parsed.ok ? parsed.issues : [{ path: '/', message: '未知错误' }]).map(
             (issue, i) => (
@@ -347,14 +357,14 @@ export function ResumePreviewView({
   const handlePrint = async () => {
     const html = buildStandalonePrintHtml(model, layoutOptions)
     const ok = await triggerIsolatedPrint(html)
-    setPrintNotice(ok ? '已调起隔离打印视图（不含宿主界面与证据标记）。' : '无法调起打印，请使用“导出 HTML”。')
+    setPrintNotice(ok ? '已打开打印' : '打印失败')
   }
 
   const handleExportHtml = () => {
     const html = buildStandalonePrintHtml(model, layoutOptions)
     const safeName = (model.documentTitle || model.header.name || 'resume').replace(/[^\p{L}\p{N}_-]+/gu, '-')
     downloadHtmlFile(html, `${safeName}.print.html`)
-    setPrintNotice('已导出自包含打印 HTML，可在系统浏览器打开后打印为 PDF。')
+    setPrintNotice('已导出 HTML')
   }
 
   return (
@@ -362,7 +372,7 @@ export function ResumePreviewView({
       <div className="dsh-career-toolbar">
         <div className="dsh-career-toolbar-left">
           <span className="dsh-career-title">{model.documentTitle || model.header.name}</span>
-          {isArchived && <span className="dsh-career-badge-archived">归档快照（冻结证据）</span>}
+          {isArchived && <span className="dsh-career-badge-archived">已冻结</span>}
           {paginationMetrics && paginationMetrics.contentHeightPx > 0 && (
             paginationMetrics.pageCount === 1 ? (
               <span
@@ -385,11 +395,11 @@ export function ResumePreviewView({
             </span>
           )}
           <span className="dsh-career-meta" role="status">
-            {copyNotice || '悬停要点可复制引用或查看出处'}
+            {copyNotice}
           </span>
           {evidenceState.status === 'stale' && (
             <span className="dsh-career-reminder" data-testid="evidence-stale-banner">
-              证据摘要已过期，已隐藏旧映射
+              证据已过期
             </span>
           )}
         </div>
@@ -422,7 +432,6 @@ export function ResumePreviewView({
 
       {manualReference && (
         <div className="dsh-career-notice">
-          剪贴板不可用，请手动复制下方引用，粘贴回 AI 对话。
           <button type="button" className="dsh-career-link" onClick={() => setManualReference('')}>关闭</button>
           <textarea aria-label="简历引用" readOnly rows={4} style={{ width: '100%' }}
             value={manualReference} onFocus={(event) => event.target.select()} />
@@ -454,9 +463,11 @@ export function ResumePreviewView({
                       {extractExperienceTitle(expCache[src.id], src.id)}
                     </div>
                   )}
+                  {!isArchived && trace && <button type="button" className="dsh-career-link" onClick={() => trace(src.id)}>引文追踪 ↗</button>}
                   <blockquote>{src.quote ? `“${src.quote}”` : '（摘录为空）'}</blockquote>
                 </div>
               ))}
+              {selectedClaim.supports?.map(pin => <small key={pin.id}>{pin.id} · r{pin.revision}</small>)}
               {driftMessage && (
                 <div className="dsh-career-reminder" data-testid="evidence-drift-warning">
                   待复核：{driftMessage}
@@ -469,8 +480,8 @@ export function ResumePreviewView({
           ) : (
             <div className="dsh-career-meta">
               {evidenceState.status === 'stale'
-                ? '证据摘要与当前正文不符，请重新运行校验更新。'
-                : '该要点尚未关联唯一来源。'}
+                ? '证据已过期'
+                : '来源待核'}
             </div>
           )}
         </div>

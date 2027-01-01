@@ -1,3 +1,7 @@
+import { resolveCareerWorkspace } from './io.ts'
+import { reviewImpact } from './impact.ts'
+import { workbench } from './workbench.ts'
+import { listJobApplications } from './archives.ts'
 import { importLegacyJobsCsv, updateJobStatus, type JobStage } from './jobs.ts'
 import { recordApplication } from './applications.ts'
 
@@ -35,7 +39,18 @@ export async function executeCareerCommand(
   }
 
   try {
+    workspaceRoot = await resolveCareerWorkspace(workspaceRoot, sub === 'workspace' || sub === 'import-csv')
     switch (sub) {
+      case 'review': {
+        const [, fingerprint, verdict, ...note] = parts
+        if (verdict !== 'accurate' && verdict !== 'rewrite') throw new Error('复核结论无效')
+        await reviewImpact(workspaceRoot, { fingerprint, verdict, reason: note.join(' ') })
+        return { kind: 'success', text: '已复核' }
+      }
+      case 'workspace':
+        return { kind: 'success', text: JSON.stringify(await workbench(workspaceRoot)) }
+      case 'applications':
+        return { kind: 'success', text: JSON.stringify(await listJobApplications(workspaceRoot, parts[1])) }
       case 'toggle-follow': {
         const jobKey = parts[1]
         if (!jobKey) return { kind: 'error', text: 'Missing job_key for toggle-follow.' }

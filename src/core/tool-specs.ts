@@ -1,274 +1,143 @@
-import { stripUndefinedDeep } from './io.ts'
-import {
-  updateJobStatus,
-  upsertJob,
-  type JobAvailability,
-  type JobStage,
-  type UpsertJobInput,
-} from './jobs.ts'
+import { resolveCareerWorkspace, stripUndefinedDeep } from './io.ts'
+import { upsertJob, updateJobStatus, STAGE_RANK, type UpdateJobStatusInput } from './jobs.ts'
 import { recordApplication } from './applications.ts'
-import {
-  validateResumeAndWriteEvidence,
-  type EvidenceClaimInput,
-  type ExcludedClaimInput,
-} from './evidence.ts'
+import { validateResumeAndWriteEvidence } from './evidence.ts'
+import { authors, kinds, reviseKnowledge, statuses, tasks, type KnowledgeInput } from './knowledge.ts'
+import { careerContext } from './context.ts'
+import { inspectWorkspace } from './workspace.ts'
+import { checkResult, impacts, reviewImpact } from './impact.ts'
+import { materialCommand } from './materials.ts'
+import { migrate } from './migrate.ts'
+
+type Field = {
+  type: string; description?: string; enum?: readonly string[]; items?: Field
+  required?: readonly string[]; properties?: Record<string, Field>; additionalProperties?: boolean
+}
 
 export interface CoreToolSpec {
-  readonly name: string
-  readonly description: string
-  /** Standard JSON Schema object used by MCP `tools/list`. */
-  readonly inputSchema: {
-    readonly type: 'object'
-    readonly properties: Record<string, unknown>
-    readonly required?: readonly string[]
+  name: string
+  description: string
+  inputSchema: Field
+  dshParameters: Record<string, unknown>
+  execute: (root: string, args: Record<string, unknown>) => Promise<unknown>
+}
+
+const text = (description?: string): Field => ({ type: 'string', ...(description && { description }) })
+const flag = (description: string): Field => ({ type: 'boolean', description })
+const choice = (values: readonly string[]): Field => ({ type: 'string', enum: values })
+const array = (items: Field): Field => ({ type: 'array', items })
+const object = (properties: Record<string, Field>, required: string[] = []): Field =>
+  ({ type: 'object', properties, required, additionalProperties: false })
+const strings = array(text())
+const pin = object({ id: text(), revision: { type: 'integer' } }, ['id', 'revision'])
+const sources = array(object({ id: text('经历 ID'), quote: text('原文摘录') }, ['id', 'quote']))
+const scope = { task: choice(tasks), job: text('岗位键'), employment: choice(['internship', 'full_time']) }
+const status = {
+  job_key: text('岗位键'), followed: flag('关注'), stage: choice(Object.keys(STAGE_RANK)),
+  availability: choice(['unknown', 'open', 'closed']), assessment: text('匹配判断'), deadline: text('截止日期'),
+  follow_up_on: text('跟进日期'), next_action: text('下一步'), applied_at: text('实际投递日期'),
+}
+const knowledge = object({
+  id: text('稳定标识'), kind: choice(kinds), status: choice(statuses), author: choice(authors),
+  expected_revision: { type: 'integer', description: '新增传 0，修订传原版本' }, text: text(),
+  valid_from: text('YYYY-MM-DD'), valid_until: text('YYYY-MM-DD'), scope: object(scope),
+  slot: text('同一取值位置，例如 search.cities'), cities: strings, reason: text('审核理由'),
+  limits: strings, tags: strings, origin: text('来源说明或路径'), sources, supports: array(pin),
+}, ['id', 'kind', 'status', 'author', 'expected_revision', 'text'])
+
+// CLI and direct host calls do not necessarily pass through a schema validator.
+function validate(field: Field, value: unknown, path: string) {
+  if (field.type === 'array' && Array.isArray(value)) {
+    if (field.items) value.forEach((item, i) => validate(field.items!, item, `${path}[${i}]`))
+    return
   }
-  /** Simplified DSH host parameter schema. */
-  readonly dshParameters: Record<string, unknown>
-  readonly execute: (workspaceRoot: string, args: Record<string, unknown>) => Promise<unknown>
+  if (field.type === 'object' && value && typeof value === 'object' && !Array.isArray(value)) {
+    for (const name of field.required ?? []) {
+      if (!Object.hasOwn(value, name)) throw new Error(`缺少参数 ${path}.${name}`)
+    }
+    if (field.properties) {
+      for (const [key, item] of Object.entries(value)) {
+        if (!Object.hasOwn(field.properties, key)) throw new Error(`未知参数 ${path}.${key}`)
+        validate(field.properties[key], item, `${path}.${key}`)
+      }
+    }
+    return
+  }
+  if (field.type === 'integer' ? Number.isInteger(value) :
+    typeof value === field.type && value !== null && !Array.isArray(value) && (!field.enum || field.enum.includes(String(value)))) return
+  throw new Error(`参数无效 ${path}`)
+}
+
+function tool<T>(name: string, description: string, schema: Field,
+  run: (root: string, input: T) => Promise<unknown>): CoreToolSpec {
+  const dshParameters = Object.fromEntries(Object.entries(schema.properties!).map(([key, field]) =>
+    [key, { ...field, ...(schema.required?.includes(key) && { required: true }) }]))
+  return {
+    name, description, inputSchema: schema, dshParameters,
+    async execute(root, args) {
+      validate(schema, args, name)
+      const workspace = await resolveCareerWorkspace(root, name === 'career_upsert_job' || name === 'career_revise')
+      return stripUndefinedDeep(await run(workspace, args as T))
+    },
+  }
 }
 
 export const CORE_TOOL_SPECS: readonly CoreToolSpec[] = [
-  {
-    name: 'career_upsert_job',
-    description:
-      '保存或更新岗位与原文档案到 career/jobs/jobs.csv 及 dossiers/<job_key>.md。按 (company, batch, external_job_id) 或同批次规范化 URL 匹配，同名缺标识时返回 possible_duplicate 而不自动合并；stage="applied" 时统一走归档流程。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        job_key: { type: 'string', description: '可选，已知稳定键。' },
-        company: { type: 'string', description: '企业名称。' },
-        batch: { type: 'string', description: '招聘批次，如 2027秋招、2027春招、日常实习。' },
-        department: { type: 'string', description: '部门或团队。' },
-        role: { type: 'string', description: '岗位名称。' },
-        location: { type: 'string', description: '工作地点。' },
-        source_url: { type: 'string', description: '公开招聘详情页链接（保留岗位 ID 查询参数和 hash 片段）。' },
-        external_job_id: { type: 'string', description: '企业官网职位 ID。' },
-        verified_at: { type: 'string', description: '成功核实日期 YYYY-MM-DD（失败复查请勿传）。' },
-        availability: { type: 'string', enum: ['unknown', 'open', 'closed'], description: '岗位开放状态。' },
-        assessment: { type: 'string', description: '简短判断，不打固定匹配分。' },
-        stage: {
-          type: 'string',
-          enum: ['exploring', 'preparing', 'applied', 'interview', 'offer', 'rejected', 'withdrawn'],
-          description: '求职进度阶段。',
-        },
-        followed: { type: 'boolean', description: '是否关注。' },
-        deadline: { type: 'string', description: '截止日期 YYYY-MM-DD。' },
-        follow_up_on: { type: 'string', description: '跟进日期 YYYY-MM-DD。' },
-        next_action: { type: 'string', description: '唯一突出下一步建议。' },
-        channel: { type: 'string', description: '投递渠道（官网/内推/邮箱等）。' },
-        channel_source: { type: 'string', description: '渠道出处。' },
-        referral_entry: { type: 'string', description: '团队公开邮箱或内推入口。' },
-        applied_at: { type: 'string', description: '投递日期 YYYY-MM-DD。' },
-        jd_text: { type: 'string', description: 'JD 原文或关键段落。' },
-        rules: { type: 'string', description: '当批校招规则、志愿互斥与硬条件。' },
-        deduction: { type: 'string', description: '日常工作推演与证据缺口。' },
-        comparison: { type: 'string', description: '多岗对照反馈。' },
-        source_date: { type: 'string', description: '原文采集日期 YYYY-MM-DD。' },
-        verification_failed: { type: 'boolean', description: '复查失败时设为 true，保留旧原文与上次核验日，不标记关闭。' },
-        failure_note: { type: 'string', description: '复查失败原因说明。' },
-        receipt_note: { type: 'string', description: '回执或反馈备注。' },
-        allow_duplicate: { type: 'boolean', description: '仅在用户明确确认是两个独立岗位时设为 true。' },
-      },
-      required: ['company', 'role'],
-    },
-    dshParameters: {
-      job_key: { type: 'string', description: '可选，已知稳定键。' },
-      company: { type: 'string', required: true, description: '企业名称。' },
-      batch: { type: 'string', description: '招聘批次，如 2027秋招、2027春招、日常实习。' },
-      department: { type: 'string', description: '部门或团队。' },
-      role: { type: 'string', required: true, description: '岗位名称。' },
-      location: { type: 'string', description: '工作地点。' },
-      source_url: { type: 'string', description: '公开招聘详情页链接（保留岗位 ID 查询参数和 hash 片段）。' },
-      external_job_id: { type: 'string', description: '企业官网职位 ID。' },
-      verified_at: { type: 'string', description: '成功核实日期 YYYY-MM-DD（失败复查请勿传）。' },
-      availability: { type: 'string', enum: ['unknown', 'open', 'closed'], description: '岗位开放状态。' },
-      assessment: { type: 'string', description: '简短判断，不打固定匹配分。' },
-      stage: {
-        type: 'string',
-        enum: ['exploring', 'preparing', 'applied', 'interview', 'offer', 'rejected', 'withdrawn'],
-        description: '求职进度阶段。',
-      },
-      followed: { type: 'boolean', description: '是否关注。' },
-      deadline: { type: 'string', description: '截止日期 YYYY-MM-DD。' },
-      follow_up_on: { type: 'string', description: '跟进日期 YYYY-MM-DD。' },
-      next_action: { type: 'string', description: '唯一突出下一步建议。' },
-      channel: { type: 'string', description: '投递渠道（官网/内推/邮箱等）。' },
-      channel_source: { type: 'string', description: '渠道出处。' },
-      referral_entry: { type: 'string', description: '团队公开邮箱或内推入口。' },
-      applied_at: { type: 'string', description: '投递日期 YYYY-MM-DD。' },
-      jd_text: { type: 'string', description: 'JD 原文或关键段落。' },
-      rules: { type: 'string', description: '当批校招规则、志愿互斥与硬条件。' },
-      deduction: { type: 'string', description: '日常工作推演与证据缺口。' },
-      comparison: { type: 'string', description: '多岗对照反馈。' },
-      source_date: { type: 'string', description: '原文采集日期 YYYY-MM-DD。' },
-      verification_failed: { type: 'boolean', description: '复查失败时设为 true，保留旧原文与上次核验日，不标记关闭。' },
-      failure_note: { type: 'string', description: '复查失败原因说明。' },
-      receipt_note: { type: 'string', description: '回执或反馈备注。' },
-      allow_duplicate: { type: 'boolean', description: '仅在用户明确确认是两个独立岗位时设为 true。' },
-    },
-    async execute(workspaceRoot, args) {
-      return stripUndefinedDeep(await upsertJob(workspaceRoot, args as unknown as UpsertJobInput))
-    },
-  },
-  {
-    name: 'career_update_status',
-    description:
-      '按 job_key 更新岗位的关注、进度、开放状态、跟进日期和下一步。若 stage="applied" 或 mark_applied=true，自动走一次完成的归档流程。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        job_key: { type: 'string', description: '目标岗位稳定键。' },
-        followed: { type: 'boolean', description: '关注状态。' },
-        stage: {
-          type: 'string',
-          enum: ['exploring', 'preparing', 'applied', 'interview', 'offer', 'rejected', 'withdrawn'],
-          description: '新进度阶段。',
-        },
-        availability: { type: 'string', enum: ['unknown', 'open', 'closed'], description: '岗位开放状态。' },
-        assessment: { type: 'string', description: '简短判断。' },
-        deadline: { type: 'string', description: '截止日期 YYYY-MM-DD。' },
-        follow_up_on: { type: 'string', description: '跟进日期 YYYY-MM-DD。' },
-        next_action: { type: 'string', description: '下一步。' },
-        mark_applied: { type: 'boolean', description: '设为 true 时调用归档逻辑。' },
-        applied_at: { type: 'string', description: '可选，已知投递日期。' },
-      },
-      required: ['job_key'],
-    },
-    dshParameters: {
-      job_key: { type: 'string', required: true, description: '目标岗位稳定键。' },
-      followed: { type: 'boolean', description: '关注状态。' },
-      stage: {
-        type: 'string',
-        enum: ['exploring', 'preparing', 'applied', 'interview', 'offer', 'rejected', 'withdrawn'],
-        description: '新进度阶段。',
-      },
-      availability: { type: 'string', enum: ['unknown', 'open', 'closed'], description: '岗位开放状态。' },
-      assessment: { type: 'string', description: '简短判断。' },
-      deadline: { type: 'string', description: '截止日期 YYYY-MM-DD。' },
-      follow_up_on: { type: 'string', description: '跟进日期 YYYY-MM-DD。' },
-      next_action: { type: 'string', description: '下一步。' },
-      mark_applied: { type: 'boolean', description: '设为 true 时调用归档逻辑。' },
-      applied_at: { type: 'string', description: '可选，已知投递日期。' },
-    },
-    async execute(workspaceRoot, args) {
-      const a = args as {
-        job_key: string
-        followed?: boolean
-        stage?: JobStage
-        availability?: JobAvailability
-        assessment?: string
-        deadline?: string
-        follow_up_on?: string
-        next_action?: string
-        mark_applied?: boolean
-        applied_at?: string
-      }
-      if (a.mark_applied || a.stage === 'applied') {
-        const app = await recordApplication(workspaceRoot, {
-          job_key: a.job_key,
-          applied_at: a.applied_at,
-        })
-        const statusRes = await updateJobStatus(workspaceRoot, {
-          job_key: a.job_key,
-          followed: a.followed,
-          availability: a.availability,
-          assessment: a.assessment,
-          deadline: a.deadline,
-          follow_up_on: a.follow_up_on,
-          next_action: a.next_action,
-        })
-        return stripUndefinedDeep({ application: app, status: statusRes })
-      }
-      return stripUndefinedDeep(
-        await updateJobStatus(workspaceRoot, {
-          job_key: a.job_key,
-          followed: a.followed,
-          stage: a.stage,
-          availability: a.availability,
-          assessment: a.assessment,
-          deadline: a.deadline,
-          follow_up_on: a.follow_up_on,
-          next_action: a.next_action,
-        }),
-      )
-    },
-  },
-  {
-    name: 'career_validate_resume',
-    description:
-      '校验 v1.0 简历 YAML，按原始字节计算 resume_sha256 并用共享原始索引定位 JSON Pointer，核对经历源文件非空摘录后原子写入同名 .evidence.json。未覆盖的可见简介与经历要点列入 evidence.needs_review。verified 只表示原句与来源摘录匹配，陈述含义仍需审核。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        job_key: { type: 'string', description: '岗位键。' },
-        resume_path: { type: 'string', description: '可选，相对工作区的简历路径，默认 career/resumes/<job_key>.resume.yml。' },
-        claims: {
-          type: 'array',
-          description: '需要核验出处的陈述列表（仅传 text、可选 itemName/sectionId 与 sources[{id, quote}]）。',
-          items: { type: 'object' },
-        },
-        excluded: {
-          type: 'array',
-          description: '因缺少证据而被拦截未采纳的陈述列表（{text, reason}）。',
-          items: { type: 'object' },
-        },
-      },
-      required: ['job_key'],
-    },
-    dshParameters: {
-      job_key: { type: 'string', required: true, description: '岗位键。' },
-      resume_path: { type: 'string', description: '可选，相对工作区的简历路径，默认 career/resumes/<job_key>.resume.yml。' },
-      claims: {
-        type: 'array',
-        description: '需要核验出处的陈述列表（仅传 text、可选 itemName/sectionId 与 sources[{id, quote}]）。',
-      },
-      excluded: {
-        type: 'array',
-        description: '因缺少证据而被拦截未采纳的陈述列表（{text, reason}）。',
-      },
-    },
-    async execute(workspaceRoot, args) {
-      const a = args as {
-        job_key: string
-        resume_path?: string
-        claims?: EvidenceClaimInput[]
-        excluded?: ExcludedClaimInput[]
-      }
-      return stripUndefinedDeep(await validateResumeAndWriteEvidence(workspaceRoot, a))
-    },
-  },
-  {
-    name: 'career_record_application',
-    description:
-      '一次完成投递归档：首次归档冻结 jd.md / resume.yml / evidence.json / 可选 PDF；同次申请支持补传 PDF 或幂等追加反馈；显式 reapply=true 时新建申请 ID（带已有 application_id 重试保持幂等）。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        job_key: { type: 'string', description: '目标岗位稳定键。' },
-        application_id: { type: 'string', description: '可选，重试或补件时传入原申请 ID。' },
-        applied_at: { type: 'string', description: '可选，已知投递日期。' },
-        resume_path: { type: 'string', description: '可选，指定对应的简历路径。' },
-        pdf_path: { type: 'string', description: '可选，实际提交 PDF 路径（工作区内）。' },
-        is_submitted_artifact: { type: 'boolean', description: '仅用户明确指认该文件为实际提交件时设为 true。' },
-        note: { type: 'string', description: '可选备注或回执（幂等追加）。' },
-        reapply: { type: 'boolean', description: '仅在用户明确表示再次投递该岗时设为 true。' },
-      },
-      required: ['job_key'],
-    },
-    dshParameters: {
-      job_key: { type: 'string', required: true, description: '目标岗位稳定键。' },
-      application_id: { type: 'string', description: '可选，重试或补件时传入原申请 ID。' },
-      applied_at: { type: 'string', description: '可选，已知投递日期。' },
-      resume_path: { type: 'string', description: '可选，指定对应的简历路径。' },
-      pdf_path: { type: 'string', description: '可选，实际提交 PDF 路径（工作区内）。' },
-      is_submitted_artifact: { type: 'boolean', description: '仅用户明确指认该文件为实际提交件时设为 true。' },
-      note: { type: 'string', description: '可选备注或回执（幂等追加）。' },
-      reapply: { type: 'boolean', description: '仅在用户明确表示再次投递该岗时设为 true。' },
-    },
-    async execute(workspaceRoot, args) {
-      return stripUndefinedDeep(
-        await recordApplication(workspaceRoot, args as unknown as Parameters<typeof recordApplication>[1]),
-      )
-    },
-  },
+  tool('career_upsert_job', '保存岗位当前值和调查记录。JD 原文须明确标记 original。复查失败时保留已核实资料。', object({
+    ...status, company: text(), role: text(), batch: text(), location: text('地点原文'), cities: strings, employment: scope.employment,
+    excluded_cities: strings, department: text(), source_url: text(), external_job_id: text(),
+    verified_at: text('最近成功核验日期'), channel: text(), channel_source: text(), referral_entry: text(),
+    jd_text: text(), jd_kind: choice(['original', 'summary', 'unknown']), rules: text(),
+    deduction: text('工作推演'), comparison: text(), source_date: text(),
+    verification_failed: flag('未能核实'), failure_note: text(), receipt_note: text(),
+    allow_duplicate: flag('明确为不同岗位'),
+  }, ['company', 'role']), upsertJob),
+  tool<UpdateJobStatusInput & { mark_applied?: boolean }>('career_update_status',
+    '更新关注、进度和跟进。本人确认已投时 stage=applied 或 mark_applied=true。', object({
+      ...status, mark_applied: flag('本人确认已投'), expected: { type: 'object' },
+    }, ['job_key']), async (root, input) => {
+      const result = await updateJobStatus(root, input.mark_applied ? { ...input, stage: 'applied' } : input)
+      if (result.status !== 'updated' || !result.application) return result
+      const { application, ...status } = result
+      return { application, status }
+    }),
+  tool('career_validate_resume', '核对无选材源稿的现役简历、经历摘录及事实版本；有源稿的使用 career_material。', object({
+    job_key: text(), resume_path: text(), replace_mappings: flag('完整替换旧映射'),
+    claims: array(object({ text: text(), itemName: text(), sectionId: text(), sources, supports: array(pin),
+      expression: pin, reason: text() }, ['text', 'sources'])),
+    excluded: array(object({ text: text(), reason: text() }, ['text', 'reason'])),
+  }, ['job_key']), validateResumeAndWriteEvidence),
+  tool('career_record_application', '本人确认已投后冻结快照。附件与网页分别标明证据程度，同一次补件只追加。', object({
+    job_key: text(), application_id: text(), applied_at: text(), resume_path: text(),
+    is_submitted_artifact: flag('仅指明确提交的 YAML'), pdf_path: text(), pdf_state: choice(['submitted', 'draft', 'unconfirmed']),
+    web_form_path: text('已记录的网页文本'), web_form_state: choice(['draft', 'read_back', 'submitted', 'unconfirmed']),
+    web_form_coverage: choice(['partial', 'complete', 'unknown']), receipt_path: text(), rules_path: text(),
+    channel: text(), cities: strings, note: text(), reapply: flag('本人明确再次投递'),
+  }, ['job_key']), recordApplication),
+  tool('career_context', '按任务读取当前约束、选材、来源和待核项。面试须指定 application。', object({
+    ...scope, application: text(), query: text('经历或参考资料关键词'), date: text('适用日 YYYY-MM-DD'),
+  }, ['task']), careerContext),
+  tool('career_check', '只读核对岗位、材料、证据、版本、附件摘要和待复核项。', object({}),
+    async root => checkResult(await inspectWorkspace(root, { audit: true }))),
+  tool('career_migrate', '预演旧资料转换。apply=true 才写入，capture_resumes 可逐稿无损提取选材源稿。', object({
+    apply: flag('执行转换'), capture_resumes: flag('转为选材源稿'),
+  }), migrate),
+  tool<{ records: KnowledgeInput[] }>('career_revise', '按原版本修订事实、表达、约束和判断，列出受影响材料。限定范围另建标识。', object({
+    records: array(knowledge),
+  }, ['records']), async (root, args) => {
+    const records = await reviseKnowledge(root, args.records)
+    const data = await inspectWorkspace(root)
+    return { records, affected: [...new Set(records.map(r => r.id))].flatMap(id => impacts(data, id)) }
+  }),
+  tool<{ id: string }>('career_impact', '按稳定标识追踪直接依赖、候选引文和历史快照。', object({ id: text() }, ['id']),
+    async (root, { id }) => {
+      const data = await inspectWorkspace(root)
+      return { revisions: data.records.filter(r => r.id === id), affected: impacts(data, id) }
+    }),
+  tool('career_review', '记录本次影响复核结论，可附理由；材料或事实变化后重新核对。', object({
+    fingerprint: text(), verdict: choice(['accurate', 'rewrite']), reason: text(),
+  }, ['fingerprint', 'verdict']), reviewImpact),
+  tool('career_material', '从现役简历提取选材源稿，预览或生成简历、网申字段及证据。', object({
+    action: choice(['capture', 'preview', 'render']), kind: choice(['resume', 'form']), id: text(), job_key: text(),
+  }, ['action', 'kind', 'id']), materialCommand),
 ]

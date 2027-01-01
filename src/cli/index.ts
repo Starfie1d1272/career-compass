@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveCareerWorkspace } from '../core/io.ts'
 import { CORE_TOOL_SPECS } from '../core/tool-specs.ts'
 import { VERSION } from '../core/version.ts'
 import { startMcpServer } from '../mcp/server.ts'
@@ -50,8 +51,8 @@ function printHelp(): void {
       `  exec            Execute a core tool directly without MCP (${toolNames}).`,
       '  inspect-layout  Measure real A4 pagination, overflow, and orphan bullets in headless Chrome.',
       '  setup           Auto-configure MCP for Antigravity / Cursor, or print one-line commands for Claude Code / Codex.',
-      '  mcp             Start stdio MCP server exposing the 4 career_* tools.',
-      '  ui              Start local browser workbench (Jobs Board + Resume Preview + Evidence + Print PDF).',
+      '  mcp             Start stdio MCP server exposing career_* tools.',
+      '  ui              Start local browser workbench (Knowledge + Jobs + Materials + Applications).',
       '',
     ].join('\n'),
   )
@@ -219,7 +220,7 @@ async function main(): Promise<void> {
     const screenshotPath = getFlagValue(args, '--screenshot')
     const result = await inspectResumeLayout({
       resumePath,
-      workspaceRoot,
+      workspaceRoot: await resolveCareerWorkspace(workspaceRoot, true),
       preset: presetRaw as LayoutPresetId,
       screenshotPath,
     })
@@ -229,12 +230,12 @@ async function main(): Promise<void> {
   }
 
   if (command === 'setup') {
-    await handleSetup(args, workspaceRoot)
+    await handleSetup(args, await resolveCareerWorkspace(workspaceRoot, true))
     return
   }
 
   if (command === 'mcp') {
-    startMcpServer(workspaceRoot)
+    startMcpServer(await resolveCareerWorkspace(workspaceRoot, true))
     return
   }
 
@@ -246,8 +247,9 @@ async function main(): Promise<void> {
       process.exit(1)
     }
 
-    const handle = await createWebWorkbenchServer({ workspaceRoot, port })
-    process.stdout.write(`Career Compass UI running at ${handle.url}\nWorkspace: ${workspaceRoot}\n`)
+    const root = await resolveCareerWorkspace(workspaceRoot, true)
+    const handle = await createWebWorkbenchServer({ workspaceRoot: root, port })
+    process.stdout.write(`Career Compass UI running at ${handle.url}\nWorkspace: ${root}\n`)
 
     const shutdown = () => {
       void handle.close().then(() => process.exit(0))

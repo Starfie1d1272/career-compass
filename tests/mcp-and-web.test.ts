@@ -22,7 +22,7 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  it('handles MCP initialize, tools/list, and tools/call for all 4 core tools', async () => {
+  it('handles MCP initialize, tools/list, and tools/call for core tools', async () => {
     const initResp = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' }, root)
     expect(initResp?.result).toMatchObject({ serverInfo: { name: 'career-compass' } })
 
@@ -33,6 +33,13 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
       'career_update_status',
       'career_validate_resume',
       'career_record_application',
+      'career_context',
+      'career_check',
+      'career_migrate',
+      'career_revise',
+      'career_impact',
+      'career_review',
+      'career_material',
     ])
 
     const callResp = await handleMcpRequest(
@@ -125,7 +132,7 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
         method: 'tools/call',
         params: {
           name: 'career_upsert_job',
-          arguments: { company: '安克创新', batch: '2027校招', role: 'AI软件产品经理', location: '深圳' },
+          arguments: { company: '星海工具', batch: '2027校招', role: 'AI软件产品经理', location: '深圳' },
         },
       },
       root,
@@ -139,6 +146,7 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
     const archivedDir = join(root, 'career', 'applications', `20261220-${jobKey}`)
     await mkdir(archivedDir, { recursive: true })
     const archivedResumePath = join(archivedDir, 'resume.yml')
+    await writeFile(join(archivedDir, 'outcome.md'), `- job_key: ${jobKey}\n`)
 
     await writeFile(jobResumePath, 'schema:\n  version: "1.0"\ndocument:\n  title: 被覆盖标题\n', 'utf8')
     await writeFile(titleResumePath, 'schema:\n  version: "1.0"\ndocument:\n  title: 通用技术产品经理\n', 'utf8')
@@ -166,10 +174,10 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
         `career/applications/20261220-${jobKey}/resume.yml`,
       ])
       expect(data.resumeItems[0].label).toBe('通用技术产品经理')
-      expect(data.resumeItems[1].label).toBe('安克创新 · AI软件产品经理')
+      expect(data.resumeItems[1].label).toBe('星海工具 · AI软件产品经理')
       expect(data.resumeItems[1].sublabel).toBe('2027校招 · 深圳')
       expect(data.resumeItems[2].label).toBe('plain-fallback')
-      expect(data.resumeItems[3].label).toBe('安克创新 · AI软件产品经理')
+      expect(data.resumeItems[3].label).toBe('星海工具 · AI软件产品经理')
       expect(data.resumeItems[3].sublabel).toBe(`20261220-${jobKey}`)
     } finally {
       await handle.close()
@@ -250,6 +258,14 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
       expect(execData.status).toBe('created')
       expect(execData.job.job_key).toBeTruthy()
 
+      const check = async (dir: string) => (await execFileAsync('node', [
+        CLI_PATH, 'exec', 'career_check', '--workspace', dir, '--json', '{}',
+      ])).stdout
+      expect(await check(join(root, 'career'))).toBe(await check(root))
+      await expect(check(join(root, 'career', 'resumes'))).rejects.toThrow('请选择包含 career/')
+      await execFileAsync('node', [CLI_PATH, 'exec', 'career_update_status', '--workspace', join(root, 'career'),
+        '--json', JSON.stringify({ job_key: execData.job.job_key, followed: true })])
+      expect(await readFile(join(root, 'career', 'jobs', 'jobs.csv'), 'utf8')).toContain(',true,')
       const { stdout: setupOut } = await execFileAsync(
         'node',
         [CLI_PATH, 'setup', '--agent', 'all', '--workspace', root],

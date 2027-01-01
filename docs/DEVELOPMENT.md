@@ -8,8 +8,9 @@
 
 | 工作区资料 | 留下什么 |
 | --- | --- |
-| `career/profile.yml`、`career/experiences/` | 背景与约束，以及能追溯来源的经历、本人责任和成果 |
-| `career/preferences.md` | 已确认、待验证和已推翻的偏好；详细对话或勘误有助于理解它们为什么变化 |
+| `career/profile.yml`、`career/preferences.md`、`career/reference/` | 个人资料、偏好原文、访谈和参考附件；保留原语境 |
+| `career/experiences/`、`career/knowledge.yml` | 经历原件，以及带范围、来源和版本的事实、判断、约束与表达 |
+| `career/materials/`、`career/forms/` | 现役选材源稿、本人认可的表达版本与逐句出处 |
 | `career/jobs/jobs.csv`、`career/jobs/dossiers/` | 岗位状态、真实 JD、规则来源，以及用户和 Agent 做过的比较 |
 | `career/resumes/`、`career/applications/` | 岗位定制稿及证据文件；投递后另存材料快照并追加反馈 |
 
@@ -26,6 +27,12 @@ Agent 的原生记忆有助于理解背景和偏好，但不保证精确召回�
 - **Agent** 用 `career` Skill 和现有资料协助检索、比较、写作和演练。用户在原来的对话中反馈、取舍和决定下一步，最终投递由本人完成。
 - **仓库** 负责确定性的文件操作、来源定位、状态更新、渲染和归档。给 Agent 用原生 CLI，也提供 MCP 与 DSH Host 工具入口；给人用浏览器工作台或 DSH 界面，共用同一套业务逻辑。
 - **归档** 独立于外部投递。用户标记已投后，保存当时可用的 JD、简历及匹配的证据。有实际投递材料就注明；只有当时的工作区草稿或没有简历，也如实区分。面试准备优先用实际投递材料，后续反馈可以追加到此次记录。
+
+### 接手旧库
+
+从父目录或已有 `career/` 执行 `career_check`。用 `career-compass exec career_migrate --json '{"capture_resumes":true}'` 预演时，保留披露的异常和待核项；重跑时设置 `apply:true` 才写。迁移保留旧投递附件、经历与参考原件。仅格式明确的本人城市硬条件会转换：例如 `## 已确认` 下的「求职城市仅考虑甲城（2027-01-01 本人确认）」，且城市出现在 profile 的 `location_preferences` 里。普通城市偏好和不确定陈述仍是原文。结构化通用城市约束接管筛选后，旧硬条件如不同只作为出处展示；冲突或过期条件仍按各自范围解析。
+
+`career_context` 返回按任务适用的知识和原件入口。参考资料按路径列出，按需检索文件名与可读的 Markdown、文本及数据文件；PDF 和图片留在原地，按名称寻找，不自动抽取全文。已过原截止日列为待复查，地点不明或可远程的岗位跟城市匹配分开。归档清单异常提示具体路径，能定位岗位时只将那一岗移到待复查。实际归档的完整性检查仍独立保留。
 
 ## Architecture: Shared Core + Dual Thin Shells
 
@@ -47,13 +54,17 @@ career-compass/
 
 ## Canonical Tools (`CORE_TOOL_SPECS`)
 
-DSH Host (`src/dsh/host/tools.ts`), stdio MCP (`src/mcp/server.ts`), and native CLI (`career-compass exec`) use the same four tool specs:
+DSH Host (`src/dsh/host/tools.ts`), stdio MCP (`src/mcp/server.ts`), and native CLI (`career-compass exec`) use the same tool specs:
 
 | Name | Purpose |
 | --- | --- |
 | `career_upsert_job` | Save/update job and dossier; guards possible duplicates; merges `stage="applied"` into archival flow |
 | `career_update_status` | Update follow, stage, availability, deadline, follow-up date, next action; `mark_applied=true` or `stage="applied"` archives |
-| `career_validate_resume` | Validate v1.0 YAML, hash raw bytes, verify non-empty source quotes in `career/experiences/<id>.md`, write sibling `.evidence.json` (pure JSON, zero explicit `undefined` keys) |
+| `career_context` | Read scoped job discovery, tailoring, forms, interview snapshots, or exploration sources |
+| `career_check` / `career_migrate` | Check workspace integrity and preview or apply legacy migration |
+| `career_revise` / `career_impact` / `career_review` | Save a versioned correction, trace affected claims, and record an optional-note verdict |
+| `career_material` | Capture a validated old résumé or preview/render from a résumé or form source plan |
+| `career_validate_resume` | For an unmanaged draft, validate v1.0 YAML, hash raw bytes, verify non-empty source quotes in `career/experiences/<id>.md`, write sibling `.evidence.json` (pure JSON, zero explicit `undefined` keys) |
 | `career_record_application` | First archival, same-application PDF/feedback supplement, or explicit `reapply=true` (idempotent when `application_id` is supplied) |
 
 Example: update the next action on the synthetic example job without configuring MCP. This writes to the workspace, so run it from a copy of [the example workspace](../examples/minimal-workspace/):

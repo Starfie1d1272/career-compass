@@ -1,0 +1,68 @@
+schema:
+  version: "1.0"
+  generator: dsh-career
+document:
+  title: 林晓 · 模型评测工程师
+  language: zh-hans
+  updatedAt: 2026-12-21
+basics:
+  name: 林晓（合成示例）
+  headline: 2027 届本科 · 观测数据核对与问题复现
+  email: linxiao.demo@example.invalid
+  phone: +86 000-0000-0000
+  summary:
+    - 整理传感器异常样本，编写 Python 校验脚本，并参与工具故障复现。
+layout:
+  template: modern
+order:
+  - basics
+  - education
+  - projects
+  - skills
+sections:
+  - id: education
+    type: education
+    title: 教育背景
+    items:
+      - id: demo-bs
+        institution: 海岬大学
+        degree: 本科
+        area: 计算机科学与技术（合成示例）
+        startDate: 2023-09
+        endDate: 2027-06
+  - id: projects
+    type: projects
+    title: 项目经历
+    items:
+      - id: lab-data-cleaning
+        name: 课题组观测数据清理与异常标注
+        description: 本科助研
+        startDate: 2025-09
+        endDate: 2026-01
+        summary:
+          - 整理观测数据并标注异常样本，将缺失时间戳与重复采样记录归类导出 CSV 供师兄建模使用
+          - 编写 Python 校验脚本自动检查字段范围与编码一致性，并保留每次运行的问题清单
+        keywords:
+          - Python
+          - CSV
+          - 数据校验
+      - id: club-helper-tool
+        name: 社团活动报名与签到小工具
+        description: 工具维护
+        startDate: 2026-03
+        endDate: 2026-06
+        summary:
+          - 复现报名表编码异常导致的乱码，与活动负责人同步修复说明。
+        keywords:
+          - 需求迭代
+          - 故障复现
+  - id: skills
+    type: skills
+    title: 技术技能
+    items:
+      - id: lang
+        name: 编程语言与工具
+        keywords:
+          - Python
+          - Git
+          - SQL 基础

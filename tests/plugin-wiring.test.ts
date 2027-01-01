@@ -1,6 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
+import { parseCsvObjects } from '../src/core/csv.ts'
+import { jobFromCsvRow } from '../src/core/job-types.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -71,6 +73,13 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
       'career_update_status',
       'career_validate_resume',
       'career_record_application',
+      'career_context',
+      'career_check',
+      'career_migrate',
+      'career_revise',
+      'career_impact',
+      'career_review',
+      'career_material',
     ])
     expect(commands).toEqual(['career'])
     expect(provider).not.toBeNull()
@@ -383,7 +392,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
       }),
     )
 
-    await waitFor(() => expect(screen.getByText('归档快照（冻结证据）')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('已冻结')).toBeTruthy())
     fireEvent.click(screen.getByText('整理观测数据并标注异常样本'))
     await waitFor(() => expect(screen.getByTestId('evidence-detail-drawer')).toBeTruthy())
     expect(screen.getByTestId('evidence-detail-drawer').textContent).toContain('课题组观测数据清理')
@@ -496,38 +505,38 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     const { normalizeResumeQueryParam, resolveResumeSelection } = await import('../src/web/app.tsx')
     const items = [
       {
-        path: 'career/resumes/anker-7698626803263736105.resume.yml',
+        path: 'career/resumes/sample-10842.resume.yml',
         kind: 'draft' as const,
-        label: '安克创新 · AI软件产品经理-具身智能',
+        label: '星海工具 · AI软件产品经理-具身智能',
         sublabel: '2027校招 · 深圳',
         updatedAt: 2,
       },
       {
-        path: 'career/applications/20261220-dji-2027/resume.yml',
+        path: 'career/applications/20261220-company-2027/resume.yml',
         kind: 'archived' as const,
-        label: '大疆 · 数字管理研发工程师',
-        sublabel: '20261220-dji-2027',
+        label: '云杉 · 数字管理研发工程师',
+        sublabel: '20261220-company-2027',
         updatedAt: 1,
       },
     ]
 
-    expect(normalizeResumeQueryParam('resumes/anker-7698626803263736105.resume.yml')).toBe(
-      'career/resumes/anker-7698626803263736105.resume.yml',
+    expect(normalizeResumeQueryParam('resumes/sample-10842.resume.yml')).toBe(
+      'career/resumes/sample-10842.resume.yml',
     )
-    expect(normalizeResumeQueryParam('./applications/20261220-dji-2027/resume.yml')).toBe(
-      'career/applications/20261220-dji-2027/resume.yml',
+    expect(normalizeResumeQueryParam('./applications/20261220-company-2027/resume.yml')).toBe(
+      'career/applications/20261220-company-2027/resume.yml',
     )
-    expect(resolveResumeSelection('resumes/anker-7698626803263736105.resume.yml', items)).toBe(
-      'career/resumes/anker-7698626803263736105.resume.yml',
+    expect(resolveResumeSelection('resumes/sample-10842.resume.yml', items)).toBe(
+      'career/resumes/sample-10842.resume.yml',
     )
-    expect(resolveResumeSelection('anker-7698626803263736105.resume.yml', items)).toBe(
-      'career/resumes/anker-7698626803263736105.resume.yml',
+    expect(resolveResumeSelection('sample-10842.resume.yml', items)).toBe(
+      'career/resumes/sample-10842.resume.yml',
     )
-    expect(resolveResumeSelection('anker-7698626803263736105', items)).toBe(
-      'career/resumes/anker-7698626803263736105.resume.yml',
+    expect(resolveResumeSelection('sample-10842', items)).toBe(
+      'career/resumes/sample-10842.resume.yml',
     )
-    expect(resolveResumeSelection('20261220-dji-2027', items)).toBe(
-      'career/applications/20261220-dji-2027/resume.yml',
+    expect(resolveResumeSelection('20261220-company-2027', items)).toBe(
+      'career/applications/20261220-company-2027/resume.yml',
     )
     expect(resolveResumeSelection('', items)).toBe(items[0].path)
   })
@@ -569,7 +578,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
 
     const jobsCsv = [
       'job_key,company,batch,role,location,source_url,verified_at,availability,assessment,stage,followed,deadline,follow_up_on,next_action',
-      'anker-1,安克创新,2027校招,AI软件产品经理,深圳,,2026-12-21,open,,exploring,true,,,',
+      'sample-1,星海工具,2027校招,AI软件产品经理,深圳,,2026-12-21,open,,exploring,true,,,',
     ].join('\n')
     const resumeYaml = `schema:\n  version: "1.0"\ndocument:\n  title: 安克简历\n  language: zh-hans\nbasics:\n  name: 林晓\nsections: []\n`
 
@@ -606,14 +615,19 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
         },
       },
       remote: {
-        commands: { execute: vi.fn() },
+        commands: { execute: vi.fn(async () => ({
+          ok: true as const, value: { result: { kind: 'success' as const, text: JSON.stringify({
+            jobs: parseCsvObjects(jobsCsv).map(jobFromCsvRow), impacts: [], applications: [], eligible: [], resumeItems: [],
+            materials: [{ title: '星海工具 · AI软件产品经理', kind: 'resume', path: 'career/resumes/sample-1.resume.yml', id: 'sample-1' }],
+          }) } },
+        })) },
         workspaceFiles: {
           read: vi.fn(),
           readBytes: vi.fn(async (sid: string, path: string) => {
             if (sid === 's-career' && path === 'career/jobs/jobs.csv') {
               return { ok: true as const, value: { data: new TextEncoder().encode(jobsCsv), absolutePath: path, version: '1', offset: 0, eof: true } }
             }
-            if (sid === 's-career' && path === 'career/resumes/anker-1.resume.yml') {
+            if (sid === 's-career' && path === 'career/resumes/sample-1.resume.yml') {
               return { ok: true as const, value: { data: new TextEncoder().encode(resumeYaml), absolutePath: path, version: '1', offset: 0, eof: true } }
             }
             return { ok: false as const, error: { code: 'ENOENT', message: 'not found' } }
@@ -623,7 +637,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
               return { ok: true as const, value: { path, entries: [{ name: 'jobs', type: 'directory' as const }], truncated: false } }
             }
             if (sid === 's-career' && path === 'career/resumes') {
-              return { ok: true as const, value: { path, entries: [{ name: 'anker-1.resume.yml', type: 'file' as const }], truncated: false } }
+              return { ok: true as const, value: { path, entries: [{ name: 'sample-1.resume.yml', type: 'file' as const }], truncated: false } }
             }
             return { ok: false as const, error: { code: 'ENOENT', message: 'not found' } }
           }),
@@ -636,8 +650,8 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     await waitFor(() => expect((screen.getByTestId('career-workspace-select') as HTMLSelectElement).value).toBe('ws-career'))
     await waitFor(() => expect(screen.getByTestId('career-jobs-board')).toBeTruthy())
 
-    fireEvent.click(screen.getByRole('button', { name: '简历预览' }))
-    await waitFor(() => expect(screen.getByTestId('resume-sidebar').textContent).toContain('安克创新 · AI软件产品经理'))
+    fireEvent.click(screen.getByRole('button', { name: '材料' }))
+    await waitFor(() => expect(screen.getByTestId('resume-sidebar').textContent).toContain('星海工具 · AI软件产品经理'))
     await waitFor(() => expect(screen.getByTestId('resume-preview')).toBeTruthy())
   })
 

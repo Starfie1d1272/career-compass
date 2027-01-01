@@ -37,10 +37,10 @@ describe('applications archival, supplements, and idempotency', () => {
     expect(res.material_source).toBe('workspace_draft')
     expect(res.job_stage).toBe('applied')
 
-    const outcome = await readFile(join(res.application_dir, 'outcome.md'), 'utf8')
-    expect(outcome).toContain(`- job_key: ${key}`)
-    expect(outcome).toContain('当时草稿')
-    expect(outcome).toContain('- pdf_attached: false')
+    const manifest = await readFile(join(res.application_dir, 'manifest.yml'), 'utf8')
+    expect(manifest).toContain(`job_key: ${key}`)
+    expect(manifest).toContain('state: draft')
+    expect(manifest).not.toContain('kind: pdf')
   })
 
   it('supports same-application PDF supplement and idempotent feedback append', async () => {
@@ -64,6 +64,7 @@ describe('applications archival, supplements, and idempotency', () => {
     const sup1 = await recordApplication(root, {
       job_key: key,
       pdf_path: pdfRel,
+      pdf_state: 'submitted',
       note: '已收到系统投递回执',
     })
     expect(sup1.status).toBe('reused')
@@ -81,8 +82,7 @@ describe('applications archival, supplements, and idempotency', () => {
     expect(sup2.note_appended).toBe(false)
 
     const outcome = await readFile(join(first.application_dir, 'outcome.md'), 'utf8')
-    expect(outcome).toContain('- pdf_attached: true')
-    expect(outcome).toContain('- material_source: 实际提交件')
+    expect(sup2.artifacts).toContainEqual(expect.objectContaining({ kind: 'pdf', state: 'submitted' }))
     expect(outcome.match(/已收到系统投递回执/g)).toHaveLength(1)
 
     const apps = await listJobApplications(root, key)
@@ -157,6 +157,25 @@ describe('applications archival, supplements, and idempotency', () => {
     expect(second.application_id).toBe('app-reapply-retry-1')
     expect(secondRetry.status).toBe('reused')
     expect(secondRetry.application_id).toBe('app-reapply-retry-1')
+  })
+
+  it('resolves old formatted keys exactly and never overwrites frozen attachments', async () => {
+    await upsertJob(root, { company: 'Demo', role: 'Editor', job_key: 'post-10' })
+    const dir = join(root, 'career/applications/archive')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'outcome.md'), '- **job_key**: `post-10`\n## 日志\n- job_key: post-1')
+    await writeFile(join(dir, 'resume.pdf'), 'first')
+    const pdf_path = 'career/resumes/later.pdf'
+    await writeFile(join(root, pdf_path), 'second')
+    expect(await listJobApplications(root, 'post-1')).toEqual([])
+    const app = await recordApplication(root, { job_key: 'post-10', pdf_path })
+    expect(app.status).toBe('reused')
+    expect(app.material_source).toBe('unconfirmed')
+    expect(await readFile(join(dir, 'resume.pdf'), 'utf8')).toBe('first')
+    expect(app.artifacts.filter(a => a.kind === 'pdf')).toHaveLength(2)
+    expect((await recordApplication(root, { job_key: 'post-10', pdf_path })).pdf_updated).toBe(false)
+    await upsertJob(root, { company: 'Other', role: 'Editor', job_key: 'post-1' })
+    await expect(recordApplication(root, { job_key: 'post-1', application_id: 'archive' })).rejects.toThrow('不一致')
   })
 
   it('auto-archives when upsertJob is called with stage=applied', async () => {

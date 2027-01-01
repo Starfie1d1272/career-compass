@@ -31,6 +31,9 @@ export interface JobRecord {
   batch: string
   role: string
   location: string
+  cities?: string[]
+  excluded_cities?: string[]
+  employment?: 'internship' | 'full_time'
   source_url: string
   verified_at: string
   availability: JobAvailability
@@ -62,6 +65,9 @@ export function jobFromCsvRow(row: Record<string, string>): JobRecord {
     company: (row.company ?? '').trim(),
     batch: (row.batch ?? '').trim(),
     role: (row.role ?? '').trim(),
+    ...(row.cities ? { cities: row.cities.split('|').map(c => c.trim()) } : {}),
+    ...(row.excluded_cities ? { excluded_cities: row.excluded_cities.split('|').map(c => c.trim()) } : {}),
+    ...(row.employment === 'internship' || row.employment === 'full_time' ? { employment: row.employment } : {}),
     location: (row.location ?? '').trim(),
     source_url: (row.source_url ?? '').trim(),
     verified_at: (row.verified_at ?? '').trim(),
@@ -82,6 +88,9 @@ export function jobToCsvRow(job: JobRecord): Record<string, string> {
     batch: job.batch,
     role: job.role,
     location: job.location,
+    cities: job.cities?.join('|') ?? '',
+    excluded_cities: job.excluded_cities?.join('|') ?? '',
+    employment: job.employment ?? '',
     source_url: job.source_url,
     verified_at: job.verified_at,
     availability: job.availability,
