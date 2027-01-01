@@ -4,9 +4,9 @@ import type { Material } from '../core/workspace.ts'
 import type { CareerUiAdapter } from './adapter.ts'
 import { TextDocument } from './KnowledgeView.tsx'
 import { ResumePreviewView } from './ResumePreviewView.tsx'
+import { journalText, applicationTitle, artifactLabels, materialSubtitle, experienceTitle } from './labels.ts'
 
-const kinds = { form_evidence: '网申证据', form_plan: '网申选材', jd: 'JD', pdf: 'PDF', resume: '简历', evidence: '证据', web_form: '网申', rules: '招聘规则', receipt: '回执', plan: '选材' }
-const states = { submitted: '实际提交', draft: '当时草稿', read_back: '页面回读', unconfirmed: '待核实', snapshot: '冻结' }
+const states = { submitted: '实际提交', draft: '当时草稿', read_back: '页面回读', unconfirmed: '待核实', snapshot: '投递时保存' }
 const coverage = { complete: '全部字段', partial: '部分字段', unknown: '范围待核' }
 
 export function HistoryView({ data, adapter, initial }: {
@@ -14,48 +14,51 @@ export function HistoryView({ data, adapter, initial }: {
 }) {
   const [selected, setSelected] = useState(initial)
   const app = data.applications.find(a => a.application_id === selected) ?? data.applications[0]
-  const position = (key?: string) => {
-    const job = data.jobs.find(j => j.job_key === key)
-    return job ? `${job.company} · ${job.role}` : key
-  }
   if (!app) return <div className="cc-empty">暂无投递</div>
   const base = `career/applications/${app.application_id}`
   const damaged = new Set(data.issues.filter(i => i.code === 'archive_drift').map(i => i.path))
-  const form = app.artifacts?.find(a => a.kind === 'web_form' && !damaged.has(`${base}/${a.file}`))
+  const artifacts = (app.artifacts ?? []).filter(a => Object.hasOwn(artifactLabels, a.kind))
+  const forms = artifacts.filter(a => a.kind === 'web_form' && !damaged.has(`${base}/${a.file}`))
+  const ordered = ['pdf', 'resume', 'jd', 'web_form', 'receipt', 'rules'].flatMap(kind => artifacts.filter(a => a.kind === kind))
   return <section className="cc-split">
     <aside className="cc-scroll cc-index">
       {data.applications.map(a => <button key={a.application_id} aria-pressed={app.application_id === a.application_id}
         onClick={() => setSelected(a.application_id)}>
-        {a.title || position(a.job_key)}<small>{a.applied_at || '日期待核'} · {a.material_source}</small>
+        {applicationTitle(data, a)}<small>{a.applied_at || '日期待核'}</small>
       </button>)}
     </aside>
     <div key={app.application_id} className="cc-scroll cc-content">
-      <h2>{app.title || position(app.job_key)}</h2>
+      <h2>{applicationTitle(data, app)}</h2>
       <div className="cc-inline">
         <strong>{app.applied_at || '日期待核'}</strong>
-        <span>{app.confirmation === 'user' ? '本人确认已投' : '历史投递'}</span>
-        <span>{app.artifacts?.some(a => a.kind === 'receipt' && !damaged.has(`${base}/${a.file}`)) ? '有回执' : '回执待核'}</span>
+        <span>{app.confirmation === 'user' ? '已投递' : '历史投递'}</span>
         {app.cities?.join('、')} {app.channel}
       </div>
-      <small>{app.application_id}</small>
       <div className="cc-artifacts">
-        {app.artifacts?.map(a => <button className="cc-line" key={a.file} onClick={() => adapter.openDocument(`${base}/${a.file}`)}>
-          <strong>{kinds[a.kind]}</strong>
-          <small>{damaged.has(`${base}/${a.file}`) ? '附件已变' : states[a.state]}{a.coverage && ` · ${coverage[a.coverage]}`}</small>
-          <span>{a.file} ↗</span>
-        </button>)}
+        {ordered.map(a => {
+          const path = `${base}/${a.file}`
+          const changed = damaged.has(path)
+          return <button className="cc-line" key={a.file} disabled={changed} onClick={() => adapter.openDocument(path)}>
+            <strong>{artifactLabels[a.kind as keyof typeof artifactLabels]}</strong>
+            <small>{changed ? '附件待核' : states[a.state]}{a.coverage && ` · ${coverage[a.coverage]}`}</small>
+            <span>{changed ? '' : '查看 ↗'}</span>
+          </button>
+        })}
       </div>
-      <h3>跟进</h3>
-      {app.latest_note && <p>{app.latest_note}</p>}
-      <button className="cc-action" onClick={() => adapter.openDocument(app.outcome_rel_path)}>全部记录 ↗</button>
-      {form && <section className="cc-form-preview">
+      {forms.map(form => <section className="cc-form-preview" key={form.file}>
+        <h3>网申字段 · {states[form.state]}</h3>
         <TextDocument path={`${base}/${form.file}`} adapter={adapter} />
-      </section>}
+        {data.materials.some(m => m.path === `${base}/${form.file}` && m.claims.some(c => c.sources.length)) &&
+          <button onClick={() => adapter.openDocument(`${base}/${form.file}`)}>查看字段出处 ↗</button>}
+      </section>)}
+      <h3>跟进</h3>
+      {app.latest_note && <p>{journalText(app.latest_note)}</p>}
+      <button className="cc-action" onClick={() => adapter.openDocument(app.outcome_rel_path)}>全部记录 ↗</button>
     </div>
   </section>
 }
 
-function Compare({ materials, first, open }: { materials: Material[]; first: string; open: (path: string) => void }) {
+function Compare({ data, materials, first, open }: { data: WorkbenchData; materials: Material[]; first: string; open: (path: string) => void }) {
   const [left, setLeft] = useState(first)
   const [right, setRight] = useState('')
   const [changes, setChanges] = useState(false)
@@ -68,7 +71,7 @@ function Compare({ materials, first, open }: { materials: Material[]; first: str
       <div className="cc-bar">
         <select value={item.path} aria-label={item === a ? '左稿' : '右稿'} onChange={e => change(e.target.value)}>
           {materials.filter(m => m !== other).map(m => <option key={m.path} value={m.path}>
-            {m.title} · {m.application || m.id}
+            {m.title} · {materialSubtitle(data, m)}
           </option>)}
         </select>
         <button onClick={() => open(item.path)}>打开 ↗</button>
@@ -112,7 +115,7 @@ function Resume({ data, adapter, material, trace }: {
   }, [adapter, material.path, material.updatedAt])
   if (error) return <div className="cc-empty">{error}</div>
   return <ResumePreviewView adapter={adapter} resumeRelPath={material.path} rawBytes={bytes}
-    impacts={data.impacts} trace={trace} mapping={material.mapping ?? null} />
+    impacts={data.impacts} records={data.records} trace={trace} mapping={material.mapping ?? null} />
 }
 
 export function MaterialsView({ data, adapter, selected, setSelected, trace }: {
@@ -135,13 +138,13 @@ export function MaterialsView({ data, adapter, selected, setSelected, trace }: {
       <button aria-pressed={mode === 'resume'} onClick={() => { setMode('resume'); setQuery('') }}>简历</button>
       <button aria-pressed={mode === 'form'} onClick={() => { setMode('form'); setQuery('') }}>网申</button>
       <button aria-pressed={mode === 'compare'} onClick={() => setMode('compare')}>稿件对照</button>
-      {current?.source && <button onClick={() => adapter.openDocument(current.source!)}>选材源稿 ↗</button>}
+
       {current && <select className="cc-mobile-picker" aria-label="选择材料" value={current.path} onChange={e => choose(e.target.value)}>
-        {items.map(m => <option value={m.path} key={m.path}>{m.title} · {m.application || m.id}</option>)}
+        {items.map(m => <option value={m.path} key={m.path}>{m.title} · {materialSubtitle(data, m)}</option>)}
       </select>}
     </div>
     {mode === 'compare'
-      ? <Compare materials={data.materials.filter(m => m.kind === 'resume')} first={selected} open={choose} />
+      ? <Compare data={data} materials={data.materials.filter(m => m.kind === 'resume')} first={selected} open={choose} />
       : current ? <section className="cc-split cc-materials">
         <aside className="cc-index cc-scroll" data-testid="resume-sidebar">
           <input type="search" value={query} placeholder="搜索材料" onChange={e => setQuery(e.target.value)} />
@@ -149,16 +152,26 @@ export function MaterialsView({ data, adapter, selected, setSelected, trace }: {
             const list = shown.filter(m => !!m.application === frozen)
             if (!list.length) return null
             return <div key={String(frozen)}>
-              <h3>{frozen ? '历史' : '现役'} · {list.length}</h3>
+              <h3>{frozen ? '历史投递' : '当前材料'} · {list.length}</h3>
               {list.map(m => <button key={m.path} aria-pressed={current.path === m.path} onClick={() => choose(m.path)}>
-                {m.title}<small>{m.application || m.id}</small>
+                {m.title}<small>{materialSubtitle(data, m)}</small>
               </button>)}
             </div>
           })}
         </aside>
         {current.kind === 'resume'
           ? <Resume key={current.path} material={current} adapter={adapter} data={data} trace={trace} />
-          : <div className="cc-content cc-scroll"><TextDocument path={current.path} adapter={adapter} version={current.updatedAt} /></div>}
+          : <div className="cc-content cc-scroll"><TextDocument path={current.path} adapter={adapter} version={current.updatedAt} />
+            {current.claims.some(c => c.sources.length) && <section className="cc-form-preview">
+              <h3>字段出处</h3>
+              {current.claims.filter(c => c.sources.length).map((claim, i) => <details key={i}>
+                <summary>{claim.text}</summary>
+                {claim.sources.map((source, j) => <blockquote key={j}>{source.quote}
+                  <button onClick={() => adapter.openDocument(`career/experiences/${source.id}.md`)}>{experienceTitle(data, source.id)} ↗</button>
+                </blockquote>)}
+              </details>)}
+            </section>}
+          </div>}
       </section> : <div className="cc-empty">暂无材料</div>}
   </div>
 }

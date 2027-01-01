@@ -4,6 +4,7 @@ import { JD_LABELS, dossierSummary, jobCities } from '../core/dossier.ts'
 import { jobFromCsvRow, type JobRecord, type JobStage } from '../core/job-types.ts'
 import type { ApplicationSummaryItem } from '../core/application-types.ts'
 import type { WorkbenchData } from '../core/workbench.ts'
+import { journalText } from './labels.ts'
 import type { AgentTriggerRequest, CareerUiAdapter } from './adapter.ts'
 import { AVAILABILITY_LABELS, decorateAndSortJobs, STAGE_LABELS, type JobSortMode } from './board-logic.ts'
 
@@ -156,7 +157,7 @@ export function JobsBoard({ adapter, data, initialJob, refresh }: JobsBoardProps
               }}>{Object.entries(STAGE_LABELS).map(([name, label]) => <option key={name} value={name}>{label}</option>)}</select>
               <button onClick={() => adapter.openDocument(`career/jobs/dossiers/${key}.md`)}>岗位档案</button>
               {data?.materials.filter(m => m.job === key && !m.application).map(m =>
-                <button key={m.path} onClick={() => adapter.openDocument(m.path)}>{m.kind === 'form' ? '网申' : '简历'} · {m.id}</button>)}
+                <button key={m.path} onClick={() => adapter.openDocument(m.path)}>{m.kind === 'form' ? '网申' : '简历'}</button>)}
               {/^https?:\/\//i.test(job.source_url) && <a href={job.source_url} target="_blank" rel="noreferrer">招聘页 ↗</a>}
               <small>{[job.batch, detail?.summary.department, detail?.summary.channel, AVAILABILITY_LABELS[job.availability],
                 job.verified_at && `核验 ${job.verified_at}`, job.deadline && `截止 ${job.deadline}`].filter(Boolean).join(' · ')}</small>
@@ -166,9 +167,9 @@ export function JobsBoard({ adapter, data, initialJob, refresh }: JobsBoardProps
             {job.assessment && <p>{job.assessment}</p>}
             {job.next_action && <p>{job.next_action}</p>}
             {latest && <div data-testid={`latest-app-${key}`}>
-              <button onClick={() => adapter.openDocument(latest.outcome_rel_path)}>{latest.applied_at || '日期待核'} · {latest.application_id}</button>
+              <button onClick={() => adapter.openDocument(latest.outcome_rel_path)}>{latest.applied_at || '日期待核'} · 投递记录</button>
               {latest.has_resume && <button onClick={() => adapter.openDocument(latest.resume_rel_path)}>归档简历</button>}
-              {latest.latest_note && <p>{latest.latest_note}</p>}
+              {latest.latest_note && <p>{journalText(latest.latest_note)}</p>}
             </div>}
           </div>}
         </div>

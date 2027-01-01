@@ -188,7 +188,7 @@ export async function inspectWorkspace(root: string, { audit = false, allowEmpty
         try { title = parse(raw)?.document?.title ?? '' } catch { /* keep filename */ }
       }
     } else {
-      title = raw.match(/^# (.+)$/m)?.[1] || id
+      title = raw.match(/^# (.+)$/m)?.[1] || ''
       if (!evidence) {
         raw.split(/\r?\n/).forEach((text, i) => {
           if (text.trim().length > 1 && !text.startsWith('#')) claims.push({
@@ -205,7 +205,7 @@ export async function inspectWorkspace(root: string, { audit = false, allowEmpty
       }
     }
     const position = job && byJob.get(job)
-    const label = frozenTitle || (position ? `${position.company} · ${position.role}` : title || id)
+    const label = frozenTitle || (position ? `${position.company} · ${position.role}` : title || (kind === 'resume' ? '简历' : '网申'))
     materials.push({
       id, path, kind, title: label, updatedAt: (await stat(await workspaceFile(root, path))).mtimeMs, claims, order,
       ...(job && { job }), ...(application && { application }), ...(mapping && { mapping }),

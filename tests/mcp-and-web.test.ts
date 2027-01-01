@@ -176,9 +176,9 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
       expect(data.resumeItems[0].label).toBe('通用技术产品经理')
       expect(data.resumeItems[1].label).toBe('星海工具 · AI软件产品经理')
       expect(data.resumeItems[1].sublabel).toBe('2027校招 · 深圳')
-      expect(data.resumeItems[2].label).toBe('plain-fallback')
+      expect(data.resumeItems[2].label).toBe('简历')
       expect(data.resumeItems[3].label).toBe('星海工具 · AI软件产品经理')
-      expect(data.resumeItems[3].sublabel).toBe(`20261220-${jobKey}`)
+      expect(data.resumeItems[3].sublabel).toBe('日期待核')
     } finally {
       await handle.close()
     }

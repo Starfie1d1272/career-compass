@@ -12,6 +12,7 @@ import {
   type PaginationMetrics,
 } from '../resume/index.ts'
 import type { Impact } from '../core/impact.ts'
+import type { Knowledge } from '../core/knowledge.ts'
 import type { EvidenceFile } from '../core/evidence.ts'
 import type { CareerUiAdapter } from './adapter.ts'
 import { sha256HexClient } from './sha256.ts'
@@ -23,6 +24,7 @@ export interface ResumePreviewViewProps {
   readonly mapping?: string | null
   readonly impacts?: Impact[]
   readonly trace?: (id: string) => void
+  readonly records?: Knowledge[]
 }
 
 export function isArchivedResumePath(pathOrAddress: string): boolean {
@@ -47,7 +49,7 @@ export function deriveEvidenceRelPath(resumePath: string): string | null {
   return null
 }
 
-function extractExperienceTitle(markdown: string | null | undefined, fallbackId: string): string {
+function extractExperienceTitle(markdown: string | null | undefined, _fallbackId: string): string {
   if (markdown) {
     const fmMatch = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/)
     if (fmMatch) {
@@ -64,7 +66,7 @@ function extractExperienceTitle(markdown: string | null | undefined, fallbackId:
       }
     }
   }
-  return `${fallbackId}.md`
+  return '经历原文'
 }
 
 function normalizeWhitespace(text: string): string {
@@ -123,6 +125,7 @@ export function ResumePreviewView({
   impacts,
   mapping,
   trace,
+  records,
 }: ResumePreviewViewProps): ReactNode {
   const isArchived = useMemo(() => isArchivedResumePath(resumeRelPath), [resumeRelPath])
   const evidenceRelPath = mapping === undefined ? deriveEvidenceRelPath(resumeRelPath) : mapping
@@ -296,7 +299,7 @@ export function ResumePreviewView({
       if (!isArchived) {
         const pending = impacts?.find(i => i.path === resumeRelPath && i.pointer === claim.pointer &&
           (i.state === 'review' || i.state === 'rewrite'))
-        let driftReason: string | null = pending ? `${pending.id} · r${pending.revision}` : null
+        let driftReason: string | null = pending ? '相关经历或判断已更新' : null
         for (const src of sources) {
           if (!(src.id in expCache)) {
             driftReason = '正在读取经历原文…'
@@ -372,7 +375,7 @@ export function ResumePreviewView({
       <div className="dsh-career-toolbar">
         <div className="dsh-career-toolbar-left">
           <span className="dsh-career-title">{model.documentTitle || model.header.name}</span>
-          {isArchived && <span className="dsh-career-badge-archived">已冻结</span>}
+          {isArchived && <span className="dsh-career-badge-archived">历史投递</span>}
           {paginationMetrics && paginationMetrics.contentHeightPx > 0 && (
             paginationMetrics.pageCount === 1 ? (
               <span
@@ -463,11 +466,15 @@ export function ResumePreviewView({
                       {extractExperienceTitle(expCache[src.id], src.id)}
                     </div>
                   )}
-                  {!isArchived && trace && <button type="button" className="dsh-career-link" onClick={() => trace(src.id)}>引文追踪 ↗</button>}
+                  {isArchived ? <button type="button" className="dsh-career-link" onClick={() => adapter.openDocument(`career/experiences/${src.id}.md`)}>完整经历 ↗</button> :
+                  trace && <button type="button" className="dsh-career-link" onClick={() => trace(src.id)}>引文追踪 ↗</button>}
                   <blockquote>{src.quote ? `“${src.quote}”` : '（摘录为空）'}</blockquote>
                 </div>
               ))}
-              {selectedClaim.supports?.map(pin => <small key={pin.id}>{pin.id} · r{pin.revision}</small>)}
+              {selectedClaim.supports?.map(pin => {
+                const record = records?.find(r => r.id === pin.id && r.revision === pin.revision)
+                return record && <blockquote key={pin.id}>{record.text}</blockquote>
+              })}
               {driftMessage && (
                 <div className="dsh-career-reminder" data-testid="evidence-drift-warning">
                   待复核：{driftMessage}

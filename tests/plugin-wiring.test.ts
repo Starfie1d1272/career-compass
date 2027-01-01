@@ -3,7 +3,7 @@
  */
 import { parseCsvObjects } from '../src/core/csv.ts'
 import { jobFromCsvRow } from '../src/core/job-types.ts'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
@@ -25,6 +25,9 @@ import {
 } from '../src/dsh/client/index.ts'
 import { JobsBoard } from '../src/ui/JobsBoard.tsx'
 import { MarkdownReader } from '../src/ui/MarkdownReader.tsx'
+import { HistoryView } from '../src/ui/MaterialsView.tsx'
+import { TextDocument } from '../src/ui/KnowledgeView.tsx'
+import { workbench } from '../src/core/workbench.ts'
 import type { ApplicationSummaryItem } from '../src/core/applications.ts'
 import type { CareerUiAdapter } from '../src/ui/adapter.ts'
 import type { ClientContext, HostContext, SidebarRightTabDefinition, SkillProvider } from '../src/dsh/types.ts'
@@ -392,7 +395,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
       }),
     )
 
-    await waitFor(() => expect(screen.getByText('已冻结')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('历史投递')).toBeTruthy())
     fireEvent.click(screen.getByText('整理观测数据并标注异常样本'))
     await waitFor(() => expect(screen.getByTestId('evidence-detail-drawer')).toBeTruthy())
     expect(screen.getByTestId('evidence-detail-drawer').textContent).toContain('课题组观测数据清理')
@@ -471,12 +474,46 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     fireEvent.click(screen.getByRole('button', { name: '标记已投' }))
     await waitFor(() => expect(screen.getByTestId('latest-app-job-a')).toBeTruthy())
     expect(screen.getByTestId('job-detail-job-a').textContent).toContain('已更新的 JD 摘要')
-    expect(screen.getByTestId('latest-app-job-a').textContent).toContain('20261221-job-a')
+    expect(screen.getByTestId('latest-app-job-a').textContent).toContain('2026-12-21 · 投递记录')
 
     // External SSE/watch update refreshes expanded dossier again
     dossierText = '# 星河智能\n\n## JD 原文\n- 推送刷新后的摘要'
     if (watchCb) (watchCb as () => void)()
     await waitFor(() => expect(screen.getByTestId('job-detail-job-a').textContent).toContain('推送刷新后的摘要'))
+  })
+
+  it('shows archived business documents and readable routes rather than technical sidecars', async () => {
+    const fixture = join(process.cwd(), 'examples/minimal-workspace')
+    const data = await workbench(fixture)
+    const app = data.applications[0]
+    const adapter = {
+      openDocument: vi.fn(),
+      readText: async (path: string) => readFile(join(fixture, path), 'utf8'),
+    } as unknown as CareerUiAdapter
+    const { container } = render(createElement(HistoryView, { data, adapter, initial: app.application_id }))
+    expect(container.textContent).toContain('星河智能')
+    expect(container.textContent).not.toContain(app.application_id)
+    expect(container.textContent).not.toMatch(/evidence\.json|plan\.yml|resume\.yml|web-form\.md/)
+    expect(await screen.findByText('编写 Python 校验脚本自动检查字段范围与编码一致性，并保留每次运行的问题清单。')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /简历与出处/ }))
+    expect(adapter.openDocument).toHaveBeenCalledWith(app.resume_rel_path)
+    fireEvent.click(screen.getByRole('button', { name: /岗位描述/ }))
+    expect(adapter.openDocument).toHaveBeenCalledWith(`career/applications/${app.application_id}/jd.md`)
+  })
+
+  it('reads frozen JD content and journal entries without stale application metadata', async () => {
+    const adapter = {
+      readText: async (path: string) => path.endsWith('/jd.md')
+        ? '# 示例岗位\n\n## JD · 招聘原文 · 2026-12-21\n岗位职责\n<!-- end:jd -->\n\n## 当批规则与门槛\n全日制本科\n\n## 投递状态\n尚未投递'
+        : '# 投递记录 · internal-id\n- job_key: internal-job\n\n## 跟进与反馈日志\n- [2026-12-21] 收到面试邀请',
+    } as unknown as CareerUiAdapter
+    const { container, rerender } = render(createElement(TextDocument, { adapter, path: 'career/applications/a/jd.md', archivedJd: true }))
+    expect(await screen.findByText('岗位职责')).toBeTruthy()
+    expect(screen.getByText('全日制本科')).toBeTruthy()
+    expect(container.textContent).not.toContain('尚未投递')
+    rerender(createElement(TextDocument, { adapter, path: 'career/applications/a/outcome.md' }))
+    expect(await screen.findByText(/收到面试邀请/)).toBeTruthy()
+    expect(container.textContent).not.toContain('internal-job')
   })
 
   it('MarkdownReader renders dossier headings, lists, tables, blockquotes, and safe links without raw markdown syntax', () => {
