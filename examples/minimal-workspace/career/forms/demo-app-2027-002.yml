@@ -1,0 +1,16 @@
+version: 1
+job_key: demo-app-2027-002
+document:
+  项目描述:
+    use:
+      id: club.feedback
+      revision: 1
+  问题处理:
+    text: 参与排查表单编码异常导致的乱码问题，并将修复说明直接同步给活动负责人
+    supports:
+      - id: club.debug
+        revision: 1
+rendered:
+  source: 81f5851557028759fcb9f7b0310d525f14771d72b7c851bfb80c4ceb53d8ba29
+  output: c2bd9c568b39ce1589529d5a32f166514a6632b6f0bdff3066f5079dfbc790da
+  evidence: c27f8c011e1505595cd8abf213f95ed100916f59703bc27d473dd89599190820

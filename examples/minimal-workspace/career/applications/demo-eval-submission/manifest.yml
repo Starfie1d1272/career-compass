@@ -1,0 +1,39 @@
+version: 1
+job_key: demo-eval-2027-001
+application_id: demo-eval-submission
+recorded_at: 2026-12-31T23:34:25.318Z
+applied_at: 2026-12-23
+confirmation: user
+title: 星河智能（合成示例） · 模型评测工程师
+channel: 校招官网
+cities:
+  - 深圳
+artifacts:
+  - kind: resume
+    file: resume.yml
+    state: draft
+    sha256: ea170676b2e947b64b675908175edd61b9e48409c626014471958c1802bb9083
+    recorded_at: 2026-12-31T23:34:25.318Z
+  - kind: evidence
+    file: evidence.json
+    state: snapshot
+    sha256: 4c2e1532c774e71ae13fb4abebb442d86286ab78932c0c1b4e81a38d71004bc7
+    recorded_at: 2026-12-31T23:34:25.318Z
+    for_file: resume.yml
+  - kind: plan
+    file: plan.yml
+    state: snapshot
+    sha256: 806498bb491764b47ad3e1c8e27983593a76eee34f6f0f071b8df9e4cedcbc7e
+    recorded_at: 2026-12-31T23:34:25.318Z
+    for_file: resume.yml
+  - kind: web_form
+    file: web-form.md
+    state: read_back
+    sha256: 04465280ece5c4c19fb790b557a44b50e06d663bbc0a03118a49bf7d75461ba7
+    recorded_at: 2026-12-31T23:34:25.318Z
+    coverage: partial
+  - kind: jd
+    file: jd.md
+    state: snapshot
+    sha256: 8ad84642475694fcca8759b312bced36b678459ac418b10f5522693beac0dcd2
+    recorded_at: 2026-12-31T23:34:25.318Z
