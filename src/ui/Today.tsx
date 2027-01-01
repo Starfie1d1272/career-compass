@@ -5,7 +5,7 @@ import type { CareerUiAdapter } from './adapter.ts'
 import { decorateAndSortJobs, getLocalTodayIso } from './board-logic.ts'
 
 const labels: Record<string, string> = {
-  employment_conflict: '工作类型冲突', invalid_library: '知识库格式', invalid_archive: '归档格式', invalid_jobs: '岗位格式',
+  invalid_profile: '个人资料格式', employment_conflict: '工作类型冲突', invalid_library: '知识库格式', invalid_archive: '归档格式', invalid_jobs: '岗位格式',
   missing_evidence: '缺少证据', metadata_drift: '档案差异', missing_jd: '缺少 JD', orphan_evidence: '孤立证据',
   orphan_dossier: '孤立档案', stage_drift: '进度不一致', missing_application: '缺少归档', unknown_job: '岗位未关联',
   missing_dossier: '缺少档案', source_changed: '原文已变', invalid_resume: '简历格式', missing_output: '待生成',
@@ -41,9 +41,9 @@ function ReviewRow({ item, data, adapter, refresh }: {
     <div className="cc-bar">
       <button onClick={() => adapter.openDocument(item.path)}>打开材料 ↗</button>
       {adapter.review && <>
-        <input placeholder="复核理由" value={reason} onChange={e => setReason(e.target.value)} />
-        <button disabled={busy || !reason.trim()} onClick={() => void save('accurate')}>仍准确</button>
-        <button disabled={busy || !reason.trim()} onClick={() => void save('rewrite')}>待改写</button>
+        <input placeholder="补充理由（可选）" value={reason} onChange={e => setReason(e.target.value)} />
+        <button disabled={busy} onClick={() => void save('accurate')}>仍准确</button>
+        <button disabled={busy} onClick={() => void save('rewrite')}>待改写</button>
       </>}
     </div>
     {message && <span role="alert">{message}</span>}
@@ -64,7 +64,9 @@ export function Today({ data, adapter, openJob, openApp, refresh }: {
     <div className="cc-today">
       <section>
         <div className="cc-inline"><h2>{getLocalTodayIso()}</h2>
-          {data.constraints.map(rule => <small key={rule.id}>{rule.text}</small>)}
+          {data.constraints.map(rule => rule.origin?.startsWith('career/') ?
+            <button key={rule.id} onClick={() => adapter.openDocument(rule.origin!.split('#')[0])}>{rule.text} ↗</button> :
+            <small key={rule.id}>{rule.text}</small>)}
         </div>
         {data.unresolved.map(id => <p className="cc-warn" key={id}>范围冲突 · {id}</p>)}
         {!!data.conditional?.length && <small>工作类型待核 · {data.conditional.length}</small>}
@@ -74,6 +76,13 @@ export function Today({ data, adapter, openJob, openApp, refresh }: {
             {job.next_action && <small>{job.next_action}</small>}</span>
           <small>{badgeLabel ?? (job.stage === 'preparing' ? '准备中' : '已关注')}</small>
         </button>)}
+        {!!data.recheck.length && <>
+          <h3>待复查 · {data.recheck.length}</h3>
+          {data.recheck.map(({ job, reason }) => <button key={job.job_key} className="cc-line" onClick={() => openJob(job.job_key)}>
+            <span><strong>{job.company}</strong> · {job.role}</span>
+            <small>{reason === 'deadline_passed' ? '已过原截止日' : reason === 'archive_unverified' ? '投递归档待核' : '地点或远程条件待核'}</small>
+          </button>)}
+        </>}
         <h3>最近投递</h3>
         {data.applications.slice(0, 5).map(app => {
           const job = data.jobs.find(j => j.job_key === app.job_key)

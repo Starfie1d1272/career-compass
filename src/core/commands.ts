@@ -1,3 +1,4 @@
+import { resolveCareerWorkspace } from './io.ts'
 import { reviewImpact } from './impact.ts'
 import { workbench } from './workbench.ts'
 import { listJobApplications } from './archives.ts'
@@ -38,6 +39,7 @@ export async function executeCareerCommand(
   }
 
   try {
+    workspaceRoot = await resolveCareerWorkspace(workspaceRoot, sub === 'workspace' || sub === 'import-csv')
     switch (sub) {
       case 'review': {
         const [, fingerprint, verdict, ...note] = parts

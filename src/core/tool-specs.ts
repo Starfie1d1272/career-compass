@@ -1,4 +1,4 @@
-import { stripUndefinedDeep } from './io.ts'
+import { resolveCareerWorkspace, stripUndefinedDeep } from './io.ts'
 import { upsertJob, updateJobStatus, STAGE_RANK, type UpdateJobStatusInput } from './jobs.ts'
 import { recordApplication } from './applications.ts'
 import { validateResumeAndWriteEvidence } from './evidence.ts'
@@ -76,7 +76,8 @@ function tool<T>(name: string, description: string, schema: Field,
     name, description, inputSchema: schema, dshParameters,
     async execute(root, args) {
       validate(schema, args, name)
-      return stripUndefinedDeep(await run(root, args as T))
+      const workspace = await resolveCareerWorkspace(root, name === 'career_upsert_job' || name === 'career_revise')
+      return stripUndefinedDeep(await run(workspace, args as T))
     },
   }
 }
@@ -100,7 +101,7 @@ export const CORE_TOOL_SPECS: readonly CoreToolSpec[] = [
       const { application, ...status } = result
       return { application, status }
     }),
-  tool('career_validate_resume', '核对现役简历、经历摘录和固定事实版本。省略 claims 时重用已有映射。', object({
+  tool('career_validate_resume', '核对无选材源稿的现役简历、经历摘录及事实版本；有源稿的使用 career_material。', object({
     job_key: text(), resume_path: text(), replace_mappings: flag('完整替换旧映射'),
     claims: array(object({ text: text(), itemName: text(), sectionId: text(), sources, supports: array(pin),
       expression: pin, reason: text() }, ['text', 'sources'])),
@@ -114,10 +115,10 @@ export const CORE_TOOL_SPECS: readonly CoreToolSpec[] = [
     channel: text(), cities: strings, note: text(), reapply: flag('本人明确再次投递'),
   }, ['job_key']), recordApplication),
   tool('career_context', '按任务读取当前约束、选材、来源和待核项。面试须指定 application。', object({
-    ...scope, application: text(), query: text('相关经历关键词'), date: text('适用日 YYYY-MM-DD'),
+    ...scope, application: text(), query: text('经历或参考资料关键词'), date: text('适用日 YYYY-MM-DD'),
   }, ['task']), careerContext),
   tool('career_check', '只读核对岗位、材料、证据、版本、附件摘要和待复核项。', object({}),
-    async root => checkResult(await inspectWorkspace(root, true))),
+    async root => checkResult(await inspectWorkspace(root, { audit: true }))),
   tool('career_migrate', '预演旧资料转换。apply=true 才写入，capture_resumes 可逐稿无损提取选材源稿。', object({
     apply: flag('执行转换'), capture_resumes: flag('转为选材源稿'),
   }), migrate),
@@ -133,9 +134,9 @@ export const CORE_TOOL_SPECS: readonly CoreToolSpec[] = [
       const data = await inspectWorkspace(root)
       return { revisions: data.records.filter(r => r.id === id), affected: impacts(data, id) }
     }),
-  tool('career_review', '记录本次影响复核结论与理由，材料或事实变化后重新核对。', object({
+  tool('career_review', '记录本次影响复核结论，可附理由；材料或事实变化后重新核对。', object({
     fingerprint: text(), verdict: choice(['accurate', 'rewrite']), reason: text(),
-  }, ['fingerprint', 'verdict', 'reason']), reviewImpact),
+  }, ['fingerprint', 'verdict']), reviewImpact),
   tool('career_material', '从现役简历提取选材源稿，预览或生成简历、网申字段及证据。', object({
     action: choice(['capture', 'preview', 'render']), kind: choice(['resume', 'form']), id: text(), job_key: text(),
   }, ['action', 'kind', 'id']), materialCommand),

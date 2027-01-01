@@ -1,7 +1,7 @@
 import { claimIssues, normalizeWhitespace, sha256Hex, type ResolvedEvidenceClaim } from './evidence.ts'
 import { currentVersions, matchesScope, pinned, readLibrary, saveLibrary,
   type Knowledge, type Pin, type Review, type Scope, type Source } from './knowledge.ts'
-import { requireId, withWorkspaceLock } from './io.ts'
+import { requireId, resolveCareerWorkspace, withWorkspaceLock } from './io.ts'
 import { inspectWorkspace, resolveCurrent, type Inventory, type Material } from './workspace.ts'
 
 export interface Impact {
@@ -94,15 +94,18 @@ export function impacts(data: Inventory, target?: string): Impact[] {
   return results
 }
 
-export function reviewImpact(root: string, input: Omit<Review, 'recorded_at'>) {
+export async function reviewImpact(root: string, input: Omit<Review, 'recorded_at'>) {
+  if (!['accurate', 'rewrite'].includes(input.verdict)) throw new Error('复核结论无效')
+  root = await resolveCareerWorkspace(root)
   return withWorkspaceLock(root, async () => {
-    if (!['accurate', 'rewrite'].includes(input.verdict) || !input.reason?.trim()) throw new Error('缺少复核结论或理由')
     const data = await inspectWorkspace(root)
     const item = impacts(data).find(i => i.fingerprint === input.fingerprint)
     if (!item || item.state === 'frozen') throw new Error('内容已变化或属于冻结材料')
     const library = await readLibrary(root)
+    const reason = input.reason?.trim()
     const review: Review = {
-      fingerprint: input.fingerprint, verdict: input.verdict, reason: input.reason.trim(), recorded_at: new Date().toISOString(),
+      fingerprint: input.fingerprint, verdict: input.verdict, recorded_at: new Date().toISOString(),
+      ...(reason && { reason }),
     }
     library.reviews.push(review)
     await saveLibrary(root, library)

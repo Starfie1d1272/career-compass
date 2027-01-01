@@ -2,17 +2,24 @@ import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { listArchives, saveManifest } from './archives.ts'
 import { separateHistory } from './dossier.ts'
-import { atomicWriteFile, readOptional, withWorkspaceLock, workspaceFile } from './io.ts'
+import { atomicWriteFile, readOptional, resolveCareerWorkspace, withWorkspaceLock, workspaceFile } from './io.ts'
 import { checkResult } from './impact.ts'
 import { captureResume } from './materials.ts'
+import { saveLibrary } from './knowledge.ts'
 import { inspectWorkspace } from './workspace.ts'
 
 export async function migrate(root: string, options: { apply?: boolean; capture_resumes?: boolean } = {}) {
+  root = await resolveCareerWorkspace(root)
   const run = async () => {
-    const before = await inspectWorkspace(root, true)
+    const before = await inspectWorkspace(root, { audit: true })
     const check = checkResult(before)
     const actions: { action: string; path: string }[] = []
     const writes: (() => Promise<unknown>)[] = []
+    if (before.legacyConstraint) {
+      const { version, records, reviews, legacyConstraint } = before
+      actions.push({ action: 'confirmed_search_scope', path: 'career/knowledge.yml' })
+      writes.push(() => saveLibrary(root, { version, records: [...records, legacyConstraint], reviews }))
+    }
     for (const job of before.jobs) {
       const path = `career/jobs/dossiers/${job.job_key}.md`
       const file = await workspaceFile(root, path)
@@ -43,7 +50,7 @@ export async function migrate(root: string, options: { apply?: boolean; capture_
     }
     if (options.apply !== true || !check.ok) return { applied: false, actions, ...check }
     for (const write of writes) await write()
-    return { applied: true, actions, ...checkResult(await inspectWorkspace(root, true)) }
+    return { applied: true, actions, ...checkResult(await inspectWorkspace(root, { audit: true })) }
   }
   return options.apply === true ? withWorkspaceLock(root, run) : run()
 }

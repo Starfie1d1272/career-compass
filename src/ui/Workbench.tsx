@@ -82,7 +82,8 @@ export function Workbench({ adapter, picker }: { adapter: CareerUiAdapter; picke
   useEffect(() => {
     void refresh()
     const paths = web ? ['career'] : ['career/jobs/jobs.csv', 'career/knowledge.yml', 'career/resumes',
-      'career/experiences', 'career/materials', 'career/applications', 'career/forms']
+      'career/experiences', 'career/materials', 'career/applications', 'career/forms',
+      'career/profile.yml', 'career/preferences.md', 'career/reference', 'career/references', 'career/campus-knowledge']
     const stops = paths.map(path => adapter.watchPath(path, () => { void refresh() }))
     return () => { seq.current++; stops.forEach(stop => stop()) }
   }, [adapter, web, refresh])

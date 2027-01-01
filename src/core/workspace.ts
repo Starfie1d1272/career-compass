@@ -5,18 +5,20 @@ import { parseResumeYaml } from '../resume/schema.ts'
 import { archiveErrors, listArchives } from './archives.ts'
 import { metadataDrift, readDescription, type JobDescription } from './dossier.ts'
 import { normalizeWhitespace, sha256Hex, type EvidenceFile, type ResolvedEvidenceClaim } from './evidence.ts'
-import { listEntries, readOptional, workspaceFile } from './io.ts'
+import { listEntries, readOptional, resolveCareerWorkspace, workspaceFile } from './io.ts'
 import { readJobs } from './job-store.ts'
 import type { JobRecord } from './job-types.ts'
-import { readLibrary, resolveKnowledge, type Library, type Scope } from './knowledge.ts'
+import { readLibrary, resolveKnowledge, type Knowledge, type Library, type Scope } from './knowledge.ts'
 import { materialPaths, parsePlan, planDigest, type MaterialPlan } from './materials.ts'
 import type { ApplicationSummaryItem } from './application-types.ts'
+import { legacyCitiesId, legacyCityConstraint, preferencesPath, profilePath, readOriginals } from './originals.ts'
 
 export interface WorkspaceIssue {
   code: string
   path: string
   detail: string
   severity: 'error' | 'review'
+  job_key?: string
 }
 
 export interface Material {
@@ -50,14 +52,20 @@ export interface Inventory extends Library {
   experiences: Experience[]
   materials: Material[]
   issues: WorkspaceIssue[]
+  originals: { profile?: string; preferences?: string; prior_search_scope?: { text: string; origin: string } }
+  legacyConstraint?: Knowledge
 }
 
 export function resolveCurrent(data: Inventory, scope: Scope, day?: string) {
   const unavailable = new Set(data.issues.filter(i => i.code === 'source_changed').map(i => i.detail))
-  return resolveKnowledge(data.records, scope, day, unavailable)
+  const records = data.legacyConstraint ? [...data.records, data.legacyConstraint] : data.records
+  return resolveKnowledge(records, scope, day, unavailable)
 }
 
-export async function inspectWorkspace(root: string, audit = false): Promise<Inventory> {
+export async function inspectWorkspace(root: string, { audit = false, allowEmpty = false, discoverOnly = false }: {
+  audit?: boolean; allowEmpty?: boolean; discoverOnly?: boolean
+} = {}): Promise<Inventory> {
+  root = await resolveCareerWorkspace(root, allowEmpty)
   const issues: WorkspaceIssue[] = []
   const report = (code: string, path: string, detail = '', severity: WorkspaceIssue['severity'] = 'error') =>
     issues.push({ code, path, detail, severity })
@@ -69,8 +77,24 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
     report('invalid_library', 'career/knowledge.yml', String(error))
     return { version: 1 as const, records: [], reviews: [] }
   })
+  const [profile, preferences] = await readOriginals(root)
+  const originals: Inventory['originals'] = { ...(profile !== undefined && { profile: profilePath }),
+    ...(preferences !== undefined && { preferences: preferencesPath }) }
+  let legacyConstraint: Knowledge | undefined
+  if (profile && preferences) {
+    try {
+      const legacy = legacyCityConstraint(profile, preferences)
+      const base = library.records.findLast(record => record.slot === 'search.cities' && record.status !== 'proposed' &&
+        (record.id === legacyCitiesId || !record.scope?.job && !record.scope?.employment &&
+          (!record.scope?.task || record.scope.task === 'discover_jobs') && !record.valid_from && !record.valid_until))
+      if (legacy && !base) legacyConstraint = legacy
+      else if (legacy && base && (base.status !== 'confirmed' || [...base.cities!].sort().join('|') !== [...legacy.cities!].sort().join('|'))) {
+        originals.prior_search_scope = { text: legacy.text, origin: legacy.origin! }
+      }
+    } catch (error) { report('invalid_profile', profilePath, String(error), 'review') }
+  }
   const jobs = await readJobs(root).catch(error => {
-    if (!audit) throw error
+    if (!audit) throw new Error(`无法读取 career/jobs/jobs.csv：${error instanceof Error ? error.message : String(error)}`)
     report('invalid_jobs', 'career/jobs/jobs.csv', String(error))
     return []
   })
@@ -93,7 +117,7 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
   }
 
   const experiences: Experience[] = []
-  const originals = new Map<string, string>()
+  const experienceText = new Map<string, string>()
   for (const name of await names('career/experiences')) {
     if (!name.endsWith('.md')) continue
     const path = `career/experiences/${name}`
@@ -105,10 +129,10 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
     if (meta.id && meta.id !== id) report('identity_mismatch', path, meta.id)
     experiences.push({ id, path, title: meta.title || md.match(/^# (.+)$/m)?.[1] || id,
       tags: Array.isArray(meta.keywords) ? meta.keywords.map(String) : [] })
-    originals.set(id, normalizeWhitespace(md))
+    experienceText.set(id, normalizeWhitespace(md))
   }
   const quoteExists = (source: { id: string; quote: string }) =>
-    source.quote?.trim() && originals.get(source.id)?.includes(normalizeWhitespace(source.quote))
+    source.quote?.trim() && experienceText.get(source.id)?.includes(normalizeWhitespace(source.quote))
   for (const record of library.records) {
     if (record.scope?.job && !byJob.has(record.scope.job)) report('unknown_job', 'career/knowledge.yml', record.id)
     for (const src of record.sources ?? []) {
@@ -190,7 +214,7 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
   }
 
   const plans = new Map<string, MaterialPlan>()
-  for (const kind of ['resume', 'form'] as const) {
+  for (const kind of discoverOnly ? [] : ['resume', 'form'] as const) {
     const dir = kind === 'resume' ? 'career/materials' : 'career/forms'
     for (const name of await names(dir)) {
       if (!name.endsWith('.yml')) continue
@@ -205,7 +229,7 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
       } catch (error) { report('invalid_plan', paths.source, String(error)) }
     }
   }
-  for (const dir of ['career/resumes', 'career/forms']) {
+  for (const dir of discoverOnly ? [] : ['career/resumes', 'career/forms']) {
     const files = await names(dir)
     const mappings = new Set(files.filter(n => n.endsWith('.evidence.json')))
     for (const name of files) {
@@ -223,8 +247,10 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
   }
 
   const applications: ApplicationSummaryItem[] = []
-  const archives = await listArchives(root, (id, error) =>
-    report('invalid_archive', `career/applications/${id}/manifest.yml`, String(error)))
+  const archives = await listArchives(root, (id, error, job_key) => issues.push({
+    code: 'invalid_archive', path: `career/applications/${id}/manifest.yml`, detail: String(error), severity: 'error',
+    ...(job_key && byJob.has(job_key) && { job_key }),
+  }))
   for (const { summary, manifest, files } of archives) {
     applications.push(summary)
     const { application_id: id, job_key: job } = manifest
@@ -240,6 +266,7 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
         }
       }
     }
+    if (discoverOnly) continue
     for (const artifact of manifest.artifacts) {
       if (artifact.kind === 'resume' || artifact.kind === 'web_form') {
         if (damaged.has(artifact.file)) continue
@@ -247,7 +274,9 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
         const mapping = manifest.artifacts.find(a => a.kind === (resume ? 'evidence' : 'form_evidence') &&
           (a.for_file ? a.for_file === artifact.file : /^(?:resume\.ya?ml|web-form\.md)$/.test(artifact.file)))
         const mapped = mapping && !damaged.has(mapping.file) ? `${path}/${mapping.file}` : undefined
-        await add(`${path}/${artifact.file}`, id, resume ? 'resume' : 'form', mapped, job, id, undefined, manifest.title)
+        try {
+          await add(`${path}/${artifact.file}`, id, resume ? 'resume' : 'form', mapped, job, id, undefined, manifest.title)
+        } catch (error) { report('archive_drift', `${path}/${artifact.file}`, String(error)) }
       }
     }
   }
@@ -266,5 +295,5 @@ export async function inspectWorkspace(root: string, audit = false): Promise<Inv
       material.employment ??= employment
     }
   }
-  return { ...library, jobs, descriptions, materials, applications, experiences, issues }
+  return { ...library, jobs, descriptions, materials, applications, experiences, issues, originals, legacyConstraint }
 }

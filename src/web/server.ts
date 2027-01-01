@@ -7,7 +7,7 @@ import { workbench, resumeItems, type WorkspaceResumeItem } from '../core/workbe
 import { inspectWorkspace } from '../core/workspace.ts'
 import { executeCareerCommand } from '../core/commands.ts'
 import { listJobApplications } from '../core/applications.ts'
-import { careerPaths, exists, workspaceFile, resolveWithinWorkspace } from '../core/io.ts'
+import { careerPaths, exists, resolveCareerWorkspace, workspaceFile, resolveWithinWorkspace } from '../core/io.ts'
 
 export type { WorkspaceResumeItem }
 
@@ -78,7 +78,7 @@ const INDEX_HTML = `<!doctype html>
 export async function createWebWorkbenchServer(
   options: WebWorkbenchOptions,
 ): Promise<WebWorkbenchHandle> {
-  const workspaceRoot = resolve(options.workspaceRoot)
+  const workspaceRoot = await resolveCareerWorkspace(options.workspaceRoot, true)
   const host = options.host ?? '127.0.0.1'
   const assetsDir = options.assetsDir ?? defaultAssetsDir()
 

@@ -56,7 +56,7 @@ Career Compass 是一个开源的 AI 职业探索与求职协作助手。用你�
 # 1. 安装 career Skill
 npx skills add Starfie1d1272/career-compass
 
-# 2. （可选）全局安装 CLI 后配置原生 MCP；不配也可直接用 npx -y github:Starfie1d1272/career-compass exec 兜底
+# 2. 安装 CLI；下方 MCP 配置按需使用
 npm i -g github:Starfie1d1272/career-compass
 claude mcp add career-compass -- career-compass mcp --workspace "$(pwd)"   # Claude Code
 codex mcp add career-compass -- career-compass mcp --workspace "$(pwd)"    # Codex
@@ -79,7 +79,18 @@ npx -y github:Starfie1d1272/career-compass ui --workspace "$(pwd)" --port 4317
 
 > **“用 career skill，帮我从这段经历/这份 JD 开始梳理，先建好 `career/` 并给我看岗位看板。”**
 
-如果想先体验合成示例数据，可复制 [`examples/minimal-workspace/`](./examples/minimal-workspace/) 作为工作区根目录。
+用现有资料时，`--workspace` 可指向工作区父目录或已有的 `career/`。首次使用可以从空目录保存第一条岗位，或先放入自己的个人资料与经历。
+
+想试用时，把 [`examples/minimal-workspace/`](./examples/minimal-workspace/) 复制到独立目录，从副本运行：
+
+```bash
+career-compass exec career_check --workspace .
+career-compass exec career_context --workspace . --json '{"task":"discover_jobs","date":"2027-01-01","query":"签到交接"}'
+career-compass exec career_context --workspace . --json '{"task":"tailor_resume","job":"demo-app-2027-002"}'
+career-compass exec career_material --workspace . --json '{"action":"preview","kind":"resume","id":"demo-app-2027-002"}'
+```
+
+搜索结果给出参考原件路径。按 `decisions[].source` 改现役选材源稿后，再用 `career_material render` 生成简历和旁边的证据文件。旧库可先用 `career_migrate` 预演；它不需要重抄原件或覆盖已投递附件。
 
 ---
 
@@ -96,4 +107,5 @@ npx -y github:Starfie1d1272/career-compass ui --workspace "$(pwd)" --port 4317
 ## 文档与许可
 
 - [设计与实现](./docs/DEVELOPMENT.md)：工作区如何积累资料、Agent 和工具如何分工，以及 CLI、工具契约和构建方式。
+- [设计依据与参考资料](./docs/REFERENCES.md)：可追溯事实、修订时效与局部图谱的设计取舍。
 - 本项目遵循 [MIT License](./LICENSE)。简历 Schema、模板与渲染核心适配自 `career-bank`（MIT License），详见 [NOTICE](./NOTICE) 与 [src/resume/LICENSE.career-bank](./src/resume/LICENSE.career-bank)。

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parse, stringify } from 'yaml'
-import { atomicWriteFile, careerPaths, exists, listEntries, readOptional, requireId, workspaceFile } from './io.ts'
+import { atomicWriteFile, careerPaths, listEntries, readOptional, requireId, workspaceFile } from './io.ts'
 import { sha256Hex } from './evidence.ts'
 import { outcomeField, parseOutcomeSummary, type ApplicationManifest, type ArtifactKind } from './application-types.ts'
 
@@ -11,9 +11,11 @@ export const filenames: Record<ArtifactKind, string> = {
   form_evidence: 'web-form.evidence.json', form_plan: 'web-form.plan.yml',
 }
 
-export async function readArchive(root: string, id: string) {
+export async function readArchive(root: string, id: string, onJob?: (key: string | undefined) => void) {
   const dir = await workspaceFile(root, join(careerPaths(root).applicationsDir, requireId(id)))
   const outcome = await readOptional(await workspaceFile(root, join(dir, 'outcome.md'))) ?? ''
+  const outcomeJob = outcomeField(outcome, 'job_key') || undefined
+  onJob?.(outcomeJob)
   const raw = await readOptional(await workspaceFile(root, join(dir, 'manifest.yml')))
   const files = new Set((await listEntries(dir)).filter(e => e.isFile()).map(e => e.name))
   const legacy = raw === undefined
@@ -41,6 +43,9 @@ export async function readArchive(root: string, id: string) {
     }
   } else {
     manifest = parse(raw) as ApplicationManifest
+    if (manifest?.application_id === id && typeof manifest.job_key === 'string') {
+      onJob?.(outcomeJob && outcomeJob !== manifest.job_key ? undefined : manifest.job_key)
+    }
     if (manifest?.version !== 1 || manifest.application_id !== id || !Array.isArray(manifest.artifacts)) {
       throw new Error(`投递清单无效 ${id}`)
     }
@@ -75,14 +80,15 @@ export async function saveManifest(dir: string, manifest: ApplicationManifest) {
   await atomicWriteFile(join(dir, 'manifest.yml'), stringify(manifest, { lineWidth: 0 }))
 }
 
-export async function listArchives(root: string, onError?: (id: string, error: unknown) => void) {
+export async function listArchives(root: string, onError?: (id: string, error: unknown, job?: string) => void) {
   const entries = await listEntries(await workspaceFile(root, careerPaths(root).applicationsDir))
   const dirs = entries.filter(e => e.isDirectory() && !e.name.startsWith('.'))
   const archives = await Promise.all(dirs.map(async e => {
-    try { return await readArchive(root, e.name) }
+    let job: string | undefined
+    try { return await readArchive(root, e.name, key => { job = key }) }
     catch (error) {
       if (!onError) throw error
-      onError(e.name, error)
+      onError(e.name, error, job)
     }
   }))
   return archives.filter(a => a !== undefined).sort((a, b) =>
@@ -92,7 +98,9 @@ export async function listArchives(root: string, onError?: (id: string, error: u
 }
 
 export async function listJobApplications(root: string, jobKey: string) {
-  return (await listArchives(root)).filter(a => a.manifest.job_key === jobKey).map(a => a.summary)
+  return (await listArchives(root, (id, error, job) => {
+    if (job === jobKey) throw new Error(`无法读取 career/applications/${id}/manifest.yml：${String(error)}`)
+  })).filter(a => a.manifest.job_key === jobKey).map(a => a.summary)
 }
 
 export async function getLatestJobApplication(root: string, jobKey: string) {
@@ -102,8 +110,10 @@ export async function getLatestJobApplication(root: string, jobKey: string) {
 export async function archiveErrors(root: string, manifest: ApplicationManifest) {
   const errors: string[] = []
   for (const a of manifest.artifacts) {
-    const path = await workspaceFile(root, join(careerPaths(root).applicationsDir, manifest.application_id, a.file))
-    if (!(await exists(path)) || sha256Hex(await readFile(path)) !== a.sha256) errors.push(a.file)
+    try {
+      const path = await workspaceFile(root, join(careerPaths(root).applicationsDir, manifest.application_id, a.file))
+      if (sha256Hex(await readFile(path)) !== a.sha256) errors.push(a.file)
+    } catch { errors.push(a.file) }
   }
   return errors
 }

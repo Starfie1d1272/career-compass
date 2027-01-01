@@ -90,13 +90,18 @@ export function KnowledgeView({ data, adapter, initial, trace }: {
   const keys = new Set(data.materials.flatMap(m => m.claims.flatMap(c => c.sources.map(s => s.id))))
   return <section className="cc-split">
     <aside className="cc-index cc-scroll">
-      <input type="search" placeholder="搜索经历" aria-label="搜索经历" value={filter} onChange={e => setFilter(e.target.value)} />
+      <input type="search" placeholder="搜索经历或参考文件名" aria-label="搜索经历或参考文件名" value={filter} onChange={e => setFilter(e.target.value)} />
       <button aria-pressed={!selectedDoc} onClick={() => { setSelected(''); setTab('判断') }}>个人判断与约束</button>
       {found.map(e => <button key={e.id} aria-pressed={selected === e.id}
         onClick={() => { setSelected(e.id); setTab('完整经历') }}>
         {e.title}
         {keys.has(e.id) && <small>{data.materials.filter(m => m.claims.some(c => c.sources.some(s => s.id === e.id))).length} 份材料</small>}
       </button>)}
+      {!!data.references.length && <details open={!!query}>
+        <summary>参考原件</summary>
+        {data.references.filter(path => path.toLowerCase().includes(query)).map(path =>
+          <button key={path} onClick={() => adapter.openDocument(path)}>{path.split('/').at(-1)} ↗</button>)}
+      </details>}
     </aside>
     <div className="cc-pane">
       <div className="cc-bar">
@@ -119,8 +124,9 @@ export function KnowledgeView({ data, adapter, initial, trace }: {
             {list.map(entry => <Entry key={`${entry.id}@${entry.revision}`} entry={entry} data={data} open={adapter.openDocument} />)}
             {!list.length && <div className="cc-empty">暂无记录</div>}
             {!selectedDoc && <div className="cc-inline">
-              <button onClick={() => adapter.openDocument('career/preferences.md')}>偏好原文 ↗</button>
-              <button onClick={() => adapter.openDocument('career/profile.yml')}>个人资料 ↗</button>
+              {data.originals.prior_search_scope && <small>旧原文（筛选以知识修订为准）：{data.originals.prior_search_scope.text}</small>}
+              {data.originals.preferences && <button onClick={() => adapter.openDocument(data.originals.preferences!)}>偏好原文 ↗</button>}
+              {data.originals.profile && <button onClick={() => adapter.openDocument(data.originals.profile!)}>个人资料 ↗</button>}
             </div>}
           </>}
       </div>

@@ -50,6 +50,76 @@ describe('workspace revisions, scopes and immutable submissions', () => {
     expect(await search('2026-06-01')).toEqual(['local'])
   })
 
+  it('takes only the person’s confirmed hard scope from legacy originals, discovers references, and replays migration', async () => {
+    await upsertJob(root, { job_key: 'local', company: '甲', role: '采编', location: '甲城' })
+    await upsertJob(root, { job_key: 'other', company: '乙', role: '采编', location: '乙城' })
+    const profile = 'location_preferences: [甲城, 乙城]\nconstraints: [优先乙城]\n'
+    const preferences = '# 偏好\n\n## 已确认\n- 求职城市仅考虑甲城（2026-06-10 本人明确）；保留外地线索。\n\n## 待验证\n- 求职城市仅考虑乙城（2026-06-11 本人确认）\n'
+    await writeFile(file('profile.yml'), profile)
+    await writeFile(file('preferences.md'), preferences)
+    await mkdir(file('reference/interviews'), { recursive: true })
+    await writeFile(file('reference/interviews/team.md'), '识别“雾玉访谈”与岗位日常')
+    await writeFile(file('reference/interviews/binary.pdf'), Buffer.from('%PDF-1.7\0PDF正文不进入索引'))
+    const request = { task: 'discover_jobs', date: '2026-06-12', query: '雾玉访谈 binary' } as const
+    const before = await careerContext(root, request)
+    if (!('candidates' in before)) throw new Error('Missing discovery')
+    expect(before.candidates.map(j => j.job_key)).toEqual(['local'])
+    expect(before.constraints).toMatchObject([{ origin: 'career/preferences.md#已确认', cities: ['甲城'], author: 'user' }])
+    expect(before.documents?.map(doc => doc.path).sort()).toEqual([
+      'career/reference/interviews/binary.pdf', 'career/reference/interviews/team.md',
+    ])
+    expect(before.sources).toMatchObject({ profile: 'career/profile.yml', preferences: 'career/preferences.md' })
+    const tailored = await careerContext(root, { task: 'tailor_resume', job: 'local', query: '雾玉访谈' })
+    expect(tailored).toMatchObject({ documents: [{ path: 'career/reference/interviews/team.md' }] })
+    expect((await migrate(root)).actions).toEqual([{ action: 'confirmed_search_scope', path: 'career/knowledge.yml' }])
+    expect((await readLibrary(root)).records).toEqual([])
+    expect((await migrate(root, { apply: true })).applied).toBe(true)
+    expect((await migrate(root)).actions).toEqual([])
+    expect((await readLibrary(root)).records).toHaveLength(1)
+    await reviseKnowledge(root, [{ ...cities, id: 'temporary.other', scope: { job: 'other' }, cities: ['乙城'],
+      valid_from: '2026-06-11', valid_until: '2026-06-13' }])
+    expect(await careerContext(root, request)).toMatchObject({ candidates: [{ job_key: 'local' }, { job_key: 'other' }] })
+    expect(await careerContext(root, { ...request, date: '2026-06-14' })).toMatchObject({ candidates: [{ job_key: 'local' }] })
+    expect(await readFile(file('profile.yml'), 'utf8')).toBe(profile)
+    expect(await readFile(file('preferences.md'), 'utf8')).toBe(preferences)
+    const legacy = (await readLibrary(root)).records[0]
+    const { revision, recorded_at: _, ...source } = legacy
+    await reviseKnowledge(root, [{ ...source, expected_revision: revision, cities: ['乙城'],
+      text: '本人改为乙城', origin: '本人后续明确' }])
+    expect(await careerContext(root, request)).toMatchObject({
+      candidates: [{ job_key: 'other' }], constraints: [{ text: '本人改为乙城' }],
+      sources: { prior_search_scope: { origin: 'career/preferences.md#已确认' } },
+    })
+  })
+
+  it('keeps healthy opportunities while sending old deadlines and owned archive failures to review', async () => {
+    await reviseKnowledge(root, [cities])
+    await upsertJob(root, { job_key: 'today', company: '甲', role: '采编', location: '甲城', deadline: '2026-06-12' })
+    await upsertJob(root, { job_key: 'old', company: '乙', role: '采编', location: '甲城', deadline: '2026-06-11', availability: 'open' })
+    await upsertJob(root, { job_key: 'owned', company: '丙', role: '采编', location: '甲城' })
+    await upsertJob(root, { job_key: 'remote', company: '丁', role: '采编', location: '全国远程' })
+    for (const id of ['owned', 'unknown']) {
+      await mkdir(file(`applications/${id}`))
+      await writeFile(file(`applications/${id}/manifest.yml`), 'version: [')
+    }
+    await writeFile(file('applications/owned/outcome.md'), '- job_key: owned\n')
+    const result = await careerContext(root, { task: 'discover_jobs', date: '2026-06-12' })
+    if (!('candidates' in result)) throw new Error('Missing discovery')
+    expect(result.candidates.map(job => job.job_key)).toEqual(['today'])
+    expect(result.recheck).toEqual(expect.arrayContaining([
+      expect.objectContaining({ job_key: 'old', reason: 'deadline_passed', availability: 'open' }),
+      expect.objectContaining({ job_key: 'owned', reason: 'archive_unverified' }),
+      expect.objectContaining({ job_key: 'remote', reason: 'location_review' }),
+    ]))
+    expect(result.archive_warnings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: 'career/applications/owned/manifest.yml', job_key: 'owned' }),
+      expect.objectContaining({ path: 'career/applications/unknown/manifest.yml' }),
+    ]))
+    await expect(careerContext(root, { task: 'interview', application: 'owned' })).rejects.toThrow('owned/manifest.yml')
+    await writeFile(file('jobs/jobs.csv'), 'wrong_header\nbroken')
+    await expect(careerContext(root, { task: 'discover_jobs' })).rejects.toThrow('career/jobs/jobs.csv')
+  })
+
   it('replays a migration without rewriting the draft and keeps pinned history distinct', async () => {
     await upsertJob(root, { job_key: 'demo', company: '甲', role: '采编', jd_text: '编目', jd_kind: 'original' })
     const resume = file('resumes/demo.resume.yml')
@@ -81,7 +151,8 @@ describe('workspace revisions, scopes and immutable submissions', () => {
     expect(affected.filter(i => i.state === 'review').map(i => i.relation)).toEqual(['direct', 'possible'])
     expect(affected.filter(i => i.state === 'frozen')).toHaveLength(2)
     const item = affected.find(i => i.state === 'review' && i.relation === 'possible')!
-    await reviewImpact(root, { fingerprint: item.fingerprint, verdict: 'accurate', reason: '与数量无关' })
+    expect(await reviewImpact(root, { fingerprint: item.fingerprint, verdict: 'accurate' })).not.toHaveProperty('reason')
+    expect((await readLibrary(root)).reviews[0]).not.toHaveProperty('reason')
     expect(checkResult(await inspectWorkspace(root)).review).toHaveLength(1)
     await reviseKnowledge(root, [{ ...fact, expected_revision: 2 }])
     expect(checkResult(await inspectWorkspace(root)).review).toHaveLength(2)
@@ -125,7 +196,7 @@ describe('workspace revisions, scopes and immutable submissions', () => {
     const second = await record('复查三件')
     const forms = second.artifacts.filter(a => a.kind === 'web_form')
     expect(forms).toHaveLength(2)
-    const entries = (await inspectWorkspace(root, true)).materials.filter(m => m.application)
+    const entries = (await inspectWorkspace(root, { audit: true })).materials.filter(m => m.application)
     expect(entries.map(m => m.claims[0].text).sort()).toEqual(['复查三件', '编目七件'])
     expect(new Set(entries.map(m => m.mapping)).size).toBe(2)
     await writeFile(join(first.application_dir, forms[0].file), '坏数据')

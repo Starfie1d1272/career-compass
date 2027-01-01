@@ -1,6 +1,6 @@
 # 设计依据与参考资料
 
-这份记录把研究结论、工程取舍和可复查的行为放在一起。论文中的数字只描述各自的实验，不能用作 Career Compass 的准确率。文中的预印本后续可能修订。
+下面按工程取舍组织参考资料；研究指标来自论文各自的实验。
 
 ## 何时采用一条记录
 
@@ -38,4 +38,4 @@
 | [llm-wiki 检查器](https://github.com/ddsyasas/llm-wiki/blob/main/packages/core/src/lint.ts#L55) · [Karpathy_llm_wiki 关联选择](https://github.com/CinderZhang/Karpathy_llm_wiki/blob/main/src/lib/graph-relevance.ts#L254) | 路径、身份、摘要和连接完整性在本地检查。语义相关性只用于提出候选，不能写成确认的证据关系。 |
 | [resume-pipeline 模块化简历](https://github.com/tobby168/resume-pipeline/blob/main/docs/modularize-your-resume.md) | 已认可表达按版本复用。岗位可自由改写、调整顺序和版式，原句对照保留逐条出处。 |
 
-以上可视化项目仅作设计参考。图谱实现见 [Relations.tsx](../src/ui/Relations.tsx)，没有移植第三方图谱代码或样式。资料格式和复现步骤见 [工作区](WORKSPACE.md)。
+以上可视化项目仅作设计参考。图谱实现见 [Relations.tsx](../src/ui/Relations.tsx)，没有移植第三方图谱代码或样式。资料格式和复现步骤见 [开发文档](DEVELOPMENT.md)与[合成示例](../examples/minimal-workspace/)。

@@ -33,7 +33,7 @@ export interface Knowledge extends Pin {
 export interface Review {
   fingerprint: string
   verdict: 'accurate' | 'rewrite'
-  reason: string
+  reason?: string
   recorded_at: string
 }
 
@@ -131,7 +131,7 @@ export async function readLibrary(root: string): Promise<Library> {
   const prior: Knowledge[] = []
   for (const review of library.reviews ?? []) {
     if (!/^[a-f0-9]{64}$/.test(review.fingerprint) || !['accurate', 'rewrite'].includes(review.verdict) ||
-        !review.reason?.trim()) throw new Error('复核记录无效')
+        (review.reason !== undefined && typeof review.reason !== 'string')) throw new Error('复核记录无效')
   }
   for (const entry of library.records) {
     validateRecord(entry, prior)

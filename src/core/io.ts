@@ -1,6 +1,6 @@
 import { lstat, readFile, readdir, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -127,6 +127,27 @@ export async function atomicWriteFile(targetPath: string, content: string | Uint
 export async function atomicMoveDir(tempDir: string, targetDir: string): Promise<void> {
   await mkdir(dirname(targetDir), { recursive: true })
   await rename(tempDir, targetDir)
+}
+
+const workspaceMarkers = ['profile.yml', 'preferences.md', 'knowledge.yml', 'experiences',
+  'jobs', 'resumes', 'applications', 'materials', 'forms', 'reference', 'references', 'campus-knowledge']
+
+export async function resolveCareerWorkspace(path: string, allowEmpty = false) {
+  const root = resolve(path)
+  const entries = await listEntries(root).catch(error => {
+    if (error.code !== 'ENOTDIR') throw error
+    throw new Error(`请选择包含 career/ 的目录或已有 career/ 目录：${root}`)
+  })
+  const isCareerRoot = (items: Awaited<ReturnType<typeof listEntries>>) =>
+    items.some(entry => workspaceMarkers.includes(entry.name) && !entry.isSymbolicLink())
+  const direct = basename(root) === 'career' && isCareerRoot(entries)
+  const nested = entries.some(entry => entry.name === 'career' && entry.isDirectory()) &&
+    isCareerRoot(await listEntries(join(root, 'career')))
+  if (direct && nested) throw new Error(`发现两层 career/ 资料。请检查并分开两个资料库：${root}`)
+  if (direct) return dirname(root)
+  if (nested) return root
+  if (allowEmpty && basename(root) !== 'career' && (await exists(root)) && !entries.length) return root
+  throw new Error(`找不到 Career Compass 资料库：${root}。请选择包含 career/ 的父目录或已有 career/ 目录；新建请在空目录保存第一条岗位。`)
 }
 
 export function careerPaths(workspaceRoot: string) {

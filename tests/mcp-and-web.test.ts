@@ -258,6 +258,14 @@ describe('MCP stdio server & local browser workbench HTTP/SSE routes', () => {
       expect(execData.status).toBe('created')
       expect(execData.job.job_key).toBeTruthy()
 
+      const check = async (dir: string) => (await execFileAsync('node', [
+        CLI_PATH, 'exec', 'career_check', '--workspace', dir, '--json', '{}',
+      ])).stdout
+      expect(await check(join(root, 'career'))).toBe(await check(root))
+      await expect(check(join(root, 'career', 'resumes'))).rejects.toThrow('请选择包含 career/')
+      await execFileAsync('node', [CLI_PATH, 'exec', 'career_update_status', '--workspace', join(root, 'career'),
+        '--json', JSON.stringify({ job_key: execData.job.job_key, followed: true })])
+      expect(await readFile(join(root, 'career', 'jobs', 'jobs.csv'), 'utf8')).toContain(',true,')
       const { stdout: setupOut } = await execFileAsync(
         'node',
         [CLI_PATH, 'setup', '--agent', 'all', '--workspace', root],
