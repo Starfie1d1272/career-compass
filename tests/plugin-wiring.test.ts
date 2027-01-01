@@ -397,8 +397,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
 
     await waitFor(() => expect(screen.getByText('历史投递')).toBeTruthy())
     fireEvent.click(screen.getByText('整理观测数据并标注异常样本'))
-    await waitFor(() => expect(screen.getByTestId('evidence-detail-drawer')).toBeTruthy())
-    expect(screen.getByTestId('evidence-detail-drawer').textContent).toContain('课题组观测数据清理')
+    await waitFor(() => expect(screen.getByTestId('evidence-detail-drawer').textContent).toContain('课题组观测数据清理'))
     expect(screen.queryByTestId('evidence-drift-warning')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /复制引用/ }))
     const archived = await screen.findByLabelText('简历引用') as HTMLTextAreaElement
