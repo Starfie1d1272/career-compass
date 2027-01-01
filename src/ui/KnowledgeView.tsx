@@ -60,8 +60,11 @@ export function TextDocument({ path, adapter, version, archivedJd }: { path: str
     </>
   }
   // The legacy outcome header duplicates manifest metadata. Show the journal itself.
-  const journal = path.endsWith('/outcome.md') ? text.match(/^## 跟进与反馈日志\s*$/m) : null
-  const body = journal ? journalText(text.slice(journal.index! + journal[0].length)).trim() || '暂无跟进记录' : text
+  const outcome = path.endsWith('/outcome.md')
+  const journal = outcome ? text.match(/^## 跟进与反馈日志\s*$/m) : null
+  const body = outcome
+    ? journalText(journal ? text.slice(journal.index! + journal[0].length) : text).trim() || '暂无跟进记录'
+    : text
   if (/\.(?:ya?ml|json|csv)$/i.test(path)) return <p>结构化原件可下载。</p>
   return path.endsWith('.md')
     ? <MarkdownReader content={body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').replaceAll('<!-- end:jd -->', '')} />

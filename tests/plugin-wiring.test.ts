@@ -490,7 +490,7 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
       openDocument: vi.fn(),
       readText: async (path: string) => readFile(join(fixture, path), 'utf8'),
     } as unknown as CareerUiAdapter
-    const { container } = render(createElement(HistoryView, { data, adapter, initial: app.application_id }))
+    const { container, rerender } = render(createElement(HistoryView, { data, adapter, initial: app.application_id }))
     expect(container.textContent).toContain('星河智能')
     expect(container.textContent).not.toContain(app.application_id)
     expect(container.textContent).not.toMatch(/evidence\.json|plan\.yml|resume\.yml|web-form\.md/)
@@ -498,7 +498,13 @@ describe('DSH dual-shell wiring, real host contracts, and shared UI behavior', (
     fireEvent.click(screen.getByRole('button', { name: /简历与出处/ }))
     expect(adapter.openDocument).toHaveBeenCalledWith(app.resume_rel_path)
     fireEvent.click(screen.getByRole('button', { name: /岗位描述/ }))
-    expect(adapter.openDocument).toHaveBeenCalledWith(`career/applications/${app.application_id}/jd.md`)
+    const jdPath = `career/applications/${app.application_id}/jd.md`
+    expect(adapter.openDocument).toHaveBeenCalledWith(jdPath)
+    rerender(createElement(HistoryView, { data: { ...data, issues: [
+      ...data.issues, { code: 'archive_drift', path: jdPath, detail: '', severity: 'error' },
+    ] }, adapter, initial: app.application_id }))
+    fireEvent.click(screen.getByRole('button', { name: /岗位描述.*附件已修改/ }))
+    expect(adapter.openDocument).toHaveBeenLastCalledWith(jdPath)
   })
 
   it('reads frozen JD content and journal entries without stale application metadata', async () => {

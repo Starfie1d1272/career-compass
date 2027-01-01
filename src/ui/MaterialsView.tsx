@@ -38,10 +38,10 @@ export function HistoryView({ data, adapter, initial }: {
         {ordered.map(a => {
           const path = `${base}/${a.file}`
           const changed = damaged.has(path)
-          return <button className="cc-line" key={a.file} disabled={changed} onClick={() => adapter.openDocument(path)}>
+          return <button className="cc-line" key={a.file} onClick={() => adapter.openDocument(path)}>
             <strong>{artifactLabels[a.kind as keyof typeof artifactLabels]}</strong>
-            <small>{changed ? '附件待核' : states[a.state]}{a.coverage && ` · ${coverage[a.coverage]}`}</small>
-            <span>{changed ? '' : '查看 ↗'}</span>
+            <small>{changed ? '附件已修改' : states[a.state]}{a.coverage && ` · ${coverage[a.coverage]}`}</small>
+            <span>查看 ↗</span>
           </button>
         })}
       </div>
